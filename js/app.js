@@ -5,6 +5,11 @@ import { renderOverview } from './views/overview.js';
 import { renderNewRequest } from './views/newRequest.js';
 import { renderAnalysis } from './views/analysis.js';
 import { renderMissingDetails } from './views/missingDetails.js';
+import { renderBrief } from './views/brief.js';
+import { renderChecklist } from './views/checklist.js';
+import { renderQuestions } from './views/questions.js';
+import { renderProgressUpdate } from './views/progressUpdate.js';
+import { renderHelpPrivacy } from './views/helpPrivacy.js';
 
 // In-memory theme state (no localStorage, sessionStorage, or cookies).
 let currentTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -19,6 +24,11 @@ const VIEW_RENDERERS = {
   'new-request': renderNewRequest,
   analysis: renderAnalysis,
   'missing-details': renderMissingDetails,
+  brief: renderBrief,
+  checklist: renderChecklist,
+  questions: renderQuestions,
+  'progress-update': renderProgressUpdate,
+  help: renderHelpPrivacy,
 };
 
 function applyTheme(theme) {

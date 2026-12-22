@@ -1,0 +1,803 @@
+import {
+  ACCEPTANCE_CRITERIA_PATTERNS,
+  BUDGET_PATTERNS,
+  CATEGORY_MAP,
+  CATEGORY_PRIORITY,
+  CONSTRAINT_PATTERNS,
+  DEADLINE_PATTERNS,
+  DELIVERABLE_PATTERNS,
+  FEATURE_PATTERNS,
+  MISSING_CHECKS,
+  NEGATION_PATTERN,
+  PROJECT_TYPE_PATTERNS,
+  QUESTION_START_PATTERN,
+  RESPONSIBILITY_PATTERNS,
+  TECHNOLOGY_PATTERNS,
+  UNCERTAINTY_PATTERN,
+  VAGUE_TIME_PATTERN,
+  VAGUE_WORDS,
+} from './rules.js';
+
+const ABBREVIATIONS = /(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|jr|sr|approx|inc|ltd)\./i;
+
+/**
+ * Split text into sentences while retaining exact start/end indices in rawText.
+ */
+function splitSentences(text) {
+  const sentences = [];
+  let start = 0;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const isLineBreak = ch === '\n';
+    const isEndPunct = ch === '.' || ch === '!' || ch === '?';
+
+    if (isEndPunct) {
+      // Skip decimals like 2.5 or 1,000.00
+      if (ch === '.' && i > 0 && i + 1 < text.length && /\d/.test(text[i - 1]) && /\d/.test(text[i + 1])) {
+        continue;
+      }
+      // Skip common abbreviations like "e.g." or "Mr."
+      if (ch === '.') {
+        const before = text.slice(Math.max(0, i - 8), i + 1);
+        if (ABBREVIATIONS.test(before)) continue;
+      }
+      // Skip consecutive punctuation
+      while (i + 1 < text.length && (text[i + 1] === '.' || text[i + 1] === '!' || text[i + 1] === '?')) {
+        i += 1;
+      }
+      pushTrimmedSegment(sentences, text, start, i + 1);
+      start = i + 1;
+    } else if (isLineBreak) {
+      pushTrimmedSegment(sentences, text, start, i);
+      start = i + 1;
+    }
+  }
+
+  if (start < text.length) {
+    pushTrimmedSegment(sentences, text, start, text.length);
+  }
+
+  return sentences;
+}
+
+function pushTrimmedSegment(target, fullText, rawStart, rawEnd) {
+  let start = rawStart;
+  let end = rawEnd;
+  while (start < end && /\s/.test(fullText[start])) start += 1;
+  while (end > start && /\s/.test(fullText[end - 1])) end -= 1;
+  if (end <= start) return;
+
+  // Strip leading bullet markers while keeping accurate offsets
+  const bulletMatch = fullText.slice(start, end).match(/^(?:[-*•]+|\d+[.)])\s+/);
+  if (bulletMatch) {
+    start += bulletMatch[0].length;
+    while (start < end && /\s/.test(fullText[start])) start += 1;
+  }
+  if (end <= start) return;
+
+  target.push({
+    text: fullText.slice(start, end),
+    start,
+    end,
+    isQuestion: fullText.slice(start, end).trim().endsWith('?') || QUESTION_START_PATTERN.test(fullText.slice(start, end).trim()),
+  });
+}
+
+/**
+ * Split a sentence into smaller clauses so mixed positive/negative clauses
+ * like "Include search, no login needed." are handled accurately.
+ */
+function splitClauses(sentence) {
+  const clauses = [];
+  const separatorRegex = /;\s*|,\s+(?=(?:no|not|without|don'?t|do\s+not|exclude|skip|omit|avoid|but|however|although|except|we\s+might|maybe|possibly|perhaps)\b)|\s+\b(?:but|however|although|except)\b\s+/gi;
+
+  let cursor = 0;
+  let match;
+  while ((match = separatorRegex.exec(sentence.text)) !== null) {
+    const segText = sentence.text.slice(cursor, match.index);
+    addClause(clauses, segText, sentence.start + cursor, sentence.isQuestion);
+    cursor = match.index + match[0].length;
+  }
+
+  addClause(clauses, sentence.text.slice(cursor), sentence.start + cursor, sentence.isQuestion);
+  return clauses.length ? clauses : [sentence];
+}
+
+function addClause(target, rawText, baseOffset, parentIsQuestion) {
+  let lead = 0;
+  let trail = rawText.length;
+  while (lead < trail && /\s/.test(rawText[lead])) lead += 1;
+  while (trail > lead && /[\s,]/.test(rawText[trail - 1])) trail -= 1;
+  if (trail <= lead) return;
+
+  const text = rawText.slice(lead, trail);
+  target.push({
+    text,
+    start: baseOffset + lead,
+    end: baseOffset + trail,
+    isQuestion: parentIsQuestion || text.trim().endsWith('?') || QUESTION_START_PATTERN.test(text.trim()),
+  });
+}
+
+function normalizeValue(str) {
+  return String(str || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[.;:,]+$/, '')
+    .trim();
+}
+
+function findMatchesInClause(clause, patterns) {
+  const matches = [];
+  for (const baseRegex of patterns) {
+    const regex = new RegExp(baseRegex.source, baseRegex.flags);
+    let m;
+    while ((m = regex.exec(clause.text)) !== null) {
+      if (!m[0]) break;
+      const trimmed = normalizeValue(m[0]);
+      if (!trimmed) continue;
+      const leadOffset = m[0].indexOf(trimmed);
+      const start = clause.start + m.index + (leadOffset >= 0 ? leadOffset : 0);
+      const end = start + trimmed.length;
+      matches.push({ value: trimmed, start, end });
+    }
+  }
+  return dedupeOverlappingMatches(matches);
+}
+
+function dedupeOverlappingMatches(matches) {
+  if (matches.length <= 1) return matches;
+  const sorted = [...matches].sort((a, b) => {
+    const lenDiff = (b.end - b.start) - (a.end - a.start);
+    if (lenDiff !== 0) return lenDiff;
+    return a.start - b.start;
+  });
+
+  const kept = [];
+  for (const candidate of sorted) {
+    const overlaps = kept.some((k) => candidate.start < k.end && candidate.end > k.start);
+    if (!overlaps) kept.push(candidate);
+  }
+  return kept.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Determine if a specific matched phrase inside a clause is directly negated.
+ */
+function isMatchNegated(clauseText, localStart) {
+  const prefix = clauseText.slice(Math.max(0, localStart - 36), localStart);
+  if (/\b(?:no|not|without|don'?t\s+(?:need|want|include|add)|do\s+not\s+(?:need|want|include|add)|exclude|excluding|skip|omit|avoid|no\s+need\s+for)\s+(?:a\s+|an\s+|the\s+|any\s+)?$/i.test(prefix)) {
+    return true;
+  }
+  if (/^\s*(?:no|not|without|exclude|skip|omit|avoid)\b/i.test(clauseText) && NEGATION_PATTERN.test(clauseText)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Detect whether a clause is primarily an exclusion/negation statement.
+ */
+function isExclusionClause(clauseText) {
+  if (/^\s*(?:no|without|exclude|excluding|skip|omit|avoid|don'?t|do\s+not|not\s+needed|not\s+required|out\s+of\s+scope)\b/i.test(clauseText)) {
+    return true;
+  }
+  if (/\b(?:not\s+needed|not\s+required|no\s+need\s+for|out\s+of\s+scope|is\s+excluded|are\s+excluded|won'?t\s+be\s+included|will\s+not\s+be\s+included|don'?t\s+(?:need|want|include|build|add)|do\s+not\s+(?:need|want|include|build|add))\b/i.test(clauseText)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Detect all vague words across the entire request with exact character offsets.
+ */
+function detectVagueWords(rawText) {
+  const findings = [];
+  for (const spec of VAGUE_WORDS) {
+    const regex = new RegExp(spec.pattern.source, spec.pattern.flags);
+    let m;
+    while ((m = regex.exec(rawText)) !== null) {
+      if (!m[0]) break;
+      findings.push({
+        id: `vague-${spec.id}-${m.index}`,
+        termId: spec.id,
+        term: spec.term,
+        exactPhrase: m[0],
+        start: m.index,
+        end: m.index + m[0].length,
+        why: spec.why,
+        question: spec.question,
+      });
+    }
+  }
+  return findings.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * Analyze whether a clause contains uncertain wording.
+ */
+function getUncertaintyReason(clause) {
+  if (clause.isQuestion) {
+    return 'Phrased as a question rather than a confirmed requirement.';
+  }
+  const uncMatch = clause.text.match(UNCERTAINTY_PATTERN);
+  if (uncMatch) {
+    return `Contains uncertain wording ("${uncMatch[0]}").`;
+  }
+  return '';
+}
+
+function buildQuestionForItem(category, phrase, reason) {
+  const shortPhrase = phrase.length > 90 ? `${phrase.slice(0, 87)}...` : phrase;
+  switch (category) {
+    case 'projectType':
+      return `Please confirm the exact project type and scope meant by "${shortPhrase}".`;
+    case 'features':
+      return `Should "${shortPhrase}" be included in this scope, and how should it behave?`;
+    case 'deliverables':
+      return `Please confirm whether "${shortPhrase}" is an agreed deliverable and what format is expected.`;
+    case 'technologies':
+      return `Please confirm whether "${shortPhrase}" is a required technology or just a suggestion.`;
+    case 'deadlines':
+      return `What exact target date corresponds to "${shortPhrase}"?`;
+    case 'budget':
+      return `Please confirm the approved budget figure for "${shortPhrase}".`;
+    case 'responsibilities':
+      return `Please confirm who is responsible for "${shortPhrase}" and when it will be ready.`;
+    case 'constraints':
+      return `Please clarify the requirement behind "${shortPhrase}".`;
+    case 'acceptanceCriteria':
+      return `How will "${shortPhrase}" be verified and signed off as complete?`;
+    default:
+      return reason
+        ? `Please clarify this statement (${reason.toLowerCase()}): "${shortPhrase}"`
+        : `Please clarify how this statement affects the project scope: "${shortPhrase}"`;
+  }
+}
+
+/**
+ * Main rule-based analysis function. Pure and DOM-free so Node tests run directly.
+ *
+ * @param {string} rawText
+ * @returns {object} structured analysis result
+ */
+export function analyzeRequest(rawText) {
+  const text = typeof rawText === 'string' ? rawText : '';
+  const trimmed = text.trim();
+
+  if (!trimmed) {
+    return {
+      rawText: text,
+      items: [],
+      vagueWords: [],
+      missingChecks: MISSING_CHECKS.map((check) => ({
+        ...check,
+        status: 'missing',
+        evidence: '',
+        reason: check.description,
+      })),
+      missingItems: MISSING_CHECKS.map((check) => ({
+        ...check,
+        status: 'missing',
+        evidence: '',
+        reason: check.description,
+      })),
+      counts: {
+        confirmed: 0,
+        unclear: 0,
+        missing: MISSING_CHECKS.length,
+        excluded: 0,
+        vagueWords: 0,
+      },
+    };
+  }
+
+  const vagueWords = detectVagueWords(text);
+  const sentences = splitSentences(text);
+  const rawItems = [];
+  const seenKey = new Set();
+
+  const addItem = ({ category, title, status, exactPhrase, start, end, reason = '', isExclusion = false, question = '' }) => {
+    const cleanPhrase = exactPhrase.trim();
+    if (!cleanPhrase) return;
+    const key = `${category}|${status}|${cleanPhrase.toLowerCase()}|${start}`;
+    if (seenKey.has(key)) return;
+    seenKey.add(key);
+
+    rawItems.push({
+      id: `item-${rawItems.length + 1}`,
+      category,
+      categoryLabel: CATEGORY_MAP[category] || category,
+      title: normalizeValue(title) || cleanPhrase,
+      status,
+      exactPhrase: cleanPhrase,
+      start,
+      end,
+      reason,
+      isExclusion,
+      priority: CATEGORY_PRIORITY[category] || 'Medium',
+      question:
+        status === 'unclear'
+          ? question || buildQuestionForItem(category, cleanPhrase, reason)
+          : '',
+      userEdited: false,
+    });
+  };
+
+  for (const sentence of sentences) {
+    const clauses = splitClauses(sentence);
+
+    for (const clause of clauses) {
+      let matchedInClause = false;
+      const uncertaintyReason = getUncertaintyReason(clause);
+      const isUncertain = Boolean(uncertaintyReason);
+      const exclusion = isExclusionClause(clause.text);
+
+      // 1. Handle explicit exclusions/negations first so they are never misclassified as features.
+      if (exclusion) {
+        matchedInClause = true;
+        addItem({
+          category: 'constraints',
+          title: `Excluded: ${clause.text.replace(/[.;!?]+$/, '')}`,
+          status: 'excluded',
+          exactPhrase: clause.text,
+          start: clause.start,
+          end: clause.end,
+          reason: 'Explicitly marked as excluded or not needed.',
+          isExclusion: true,
+        });
+        continue;
+      }
+
+      // Check clause-level vague timing cues when no concrete date exists
+      const dateMatches = findMatchesInClause(clause, DEADLINE_PATTERNS);
+      if (dateMatches.length > 0) {
+        matchedInClause = true;
+        for (const m of dateMatches) {
+          addItem({
+            category: 'deadlines',
+            title: m.value,
+            status: isUncertain ? 'unclear' : 'confirmed',
+            exactPhrase: m.value,
+            start: m.start,
+            end: m.end,
+            reason: isUncertain
+              ? uncertaintyReason
+              : 'Explicit date or timeframe stated in the request.',
+          });
+        }
+      } else {
+        const vagueTimeMatch = clause.text.match(VAGUE_TIME_PATTERN);
+        if (vagueTimeMatch) {
+          matchedInClause = true;
+          const start = clause.start + vagueTimeMatch.index;
+          const end = start + vagueTimeMatch[0].length;
+          addItem({
+            category: 'deadlines',
+            title: `Timing hint: "${vagueTimeMatch[0]}"`,
+            status: 'unclear',
+            exactPhrase: vagueTimeMatch[0],
+            start,
+            end,
+            reason: `Timing is vague ("${vagueTimeMatch[0]}") — no concrete date was given.`,
+            question: `What exact target delivery date is required instead of "${vagueTimeMatch[0]}"?`,
+          });
+        }
+      }
+
+      // 2. Acceptance criteria
+      const acMatches = findMatchesInClause(clause, ACCEPTANCE_CRITERIA_PATTERNS);
+      for (const m of acMatches) {
+        matchedInClause = true;
+        addItem({
+          category: 'acceptanceCriteria',
+          title: m.value,
+          status: isUncertain ? 'unclear' : 'confirmed',
+          exactPhrase: m.value,
+          start: m.start,
+          end: m.end,
+          reason: isUncertain
+            ? uncertaintyReason
+            : 'Explicit acceptance or sign-off criteria stated.',
+        });
+      }
+
+      // 3. Budget
+      const budgetMatches = findMatchesInClause(clause, BUDGET_PATTERNS);
+      for (const m of budgetMatches) {
+        matchedInClause = true;
+        const vagueBudget = /\b(?:tbd|to\s+be\s+(?:confirmed|decided|discussed)|open|not\s+set|unknown|flexible|tight|limited|low|small)\b/i.test(m.value);
+        const status = isUncertain || vagueBudget ? 'unclear' : 'confirmed';
+        addItem({
+          category: 'budget',
+          title: m.value,
+          status,
+          exactPhrase: m.value,
+          start: m.start,
+          end: m.end,
+          reason: status === 'unclear'
+            ? (vagueBudget ? 'Budget is mentioned but no specific approved amount is confirmed.' : uncertaintyReason)
+            : 'Explicit budget figure stated in the request.',
+        });
+      }
+
+      // 4. Responsibilities / Owners
+      const respMatches = findMatchesInClause(clause, RESPONSIBILITY_PATTERNS);
+      for (const m of respMatches) {
+        const localStart = m.start - clause.start;
+        if (isMatchNegated(clause.text, localStart)) continue;
+        // Skip generic "I want / we want / we need" — those are not ownership assignments
+        if (/\b(?:we|i|client)\s+(?:want|need|would\s+like)\b/i.test(m.value)) continue;
+        // Skip pure uncertainty like "we might use React"
+        if (/^\s*(?:we|i|they)\s+(?:might|could|may)\b/i.test(m.value)) continue;
+        matchedInClause = true;
+        addItem({
+          category: 'responsibilities',
+          title: m.value,
+          status: isUncertain ? 'unclear' : 'confirmed',
+          exactPhrase: m.value,
+          start: m.start,
+          end: m.end,
+          reason: isUncertain
+            ? uncertaintyReason
+            : 'Responsibility or ownership explicitly assigned.',
+        });
+      }
+
+      // 5. Technologies
+      const techMatches = findMatchesInClause(clause, TECHNOLOGY_PATTERNS);
+      for (const m of techMatches) {
+        const localStart = m.start - clause.start;
+        if (isMatchNegated(clause.text, localStart)) {
+          matchedInClause = true;
+          addItem({
+            category: 'constraints',
+            title: `Excluded technology: ${m.value}`,
+            status: 'excluded',
+            exactPhrase: clause.text,
+            start: clause.start,
+            end: clause.end,
+            reason: 'Explicitly excluded from technology stack.',
+            isExclusion: true,
+          });
+          continue;
+        }
+        matchedInClause = true;
+        addItem({
+          category: 'technologies',
+          title: m.value,
+          status: isUncertain ? 'unclear' : 'confirmed',
+          exactPhrase: m.value,
+          start: m.start,
+          end: m.end,
+          reason: isUncertain
+            ? uncertaintyReason
+            : 'Technology explicitly named in the request.',
+        });
+      }
+
+      // 6. Project Type
+      const projectMatches = findMatchesInClause(clause, PROJECT_TYPE_PATTERNS);
+      for (const m of projectMatches) {
+        const localStart = m.start - clause.start;
+        if (isMatchNegated(clause.text, localStart)) continue;
+        matchedInClause = true;
+        const clauseVagueWords = vagueWords.filter((v) => v.start >= clause.start && v.end <= clause.end);
+        const note = isUncertain
+          ? uncertaintyReason
+          : clauseVagueWords.length > 0
+            ? `Project type is stated, though accompanied by vague wording (${clauseVagueWords.map((v) => `"${v.exactPhrase}"`).join(', ')}).`
+            : 'Project type explicitly stated in the request.';
+        addItem({
+          category: 'projectType',
+          title: m.value,
+          status: isUncertain ? 'unclear' : 'confirmed',
+          exactPhrase: m.value,
+          start: m.start,
+          end: m.end,
+          reason: note,
+        });
+      }
+
+      // 7. Features
+      const featureMatches = findMatchesInClause(clause, FEATURE_PATTERNS);
+      for (const m of featureMatches) {
+        const localStart = m.start - clause.start;
+        if (isMatchNegated(clause.text, localStart)) {
+          matchedInClause = true;
+          addItem({
+            category: 'constraints',
+            title: `Excluded feature: ${m.value}`,
+            status: 'excluded',
+            exactPhrase: clause.text,
+            start: clause.start,
+            end: clause.end,
+            reason: 'Explicitly excluded from feature scope.',
+            isExclusion: true,
+          });
+          continue;
+        }
+        // Avoid duplicating project type word (e.g. "dashboard" or "blog") if exact same span already captured
+        const sameSpan = rawItems.some((existing) => existing.start === m.start && existing.end === m.end);
+        if (sameSpan) continue;
+        matchedInClause = true;
+        addItem({
+          category: 'features',
+          title: m.value,
+          status: isUncertain ? 'unclear' : 'confirmed',
+          exactPhrase: m.value,
+          start: m.start,
+          end: m.end,
+          reason: isUncertain
+            ? uncertaintyReason
+            : 'Feature explicitly requested.',
+        });
+      }
+
+      // 8. Deliverables
+      const deliverableMatches = findMatchesInClause(clause, DELIVERABLE_PATTERNS);
+      for (const m of deliverableMatches) {
+        const localStart = m.start - clause.start;
+        if (isMatchNegated(clause.text, localStart)) continue;
+        const sameSpan = rawItems.some((existing) => existing.start === m.start && existing.end === m.end);
+        if (sameSpan) continue;
+        matchedInClause = true;
+        addItem({
+          category: 'deliverables',
+          title: m.value,
+          status: isUncertain ? 'unclear' : 'confirmed',
+          exactPhrase: m.value,
+          start: m.start,
+          end: m.end,
+          reason: isUncertain
+            ? uncertaintyReason
+            : 'Deliverable explicitly requested.',
+        });
+      }
+
+      // 9. Constraints (non-exclusion technical/operational rules)
+      const constraintMatches = findMatchesInClause(clause, CONSTRAINT_PATTERNS);
+      for (const m of constraintMatches) {
+        const overlapsExisting = rawItems.some(
+          (existing) => existing.category === 'acceptanceCriteria' && m.start < existing.end && m.end > existing.start
+        );
+        if (overlapsExisting) continue;
+        matchedInClause = true;
+        addItem({
+          category: 'constraints',
+          title: m.value,
+          status: isUncertain ? 'unclear' : 'confirmed',
+          exactPhrase: m.value,
+          start: m.start,
+          end: m.end,
+          reason: isUncertain
+            ? uncertaintyReason
+            : 'Constraint or requirement explicitly stated.',
+        });
+      }
+
+      // 10. Never drop unmatched sentences / clauses — classify them as Unclear.
+      if (!matchedInClause) {
+        addItem({
+          category: 'unclassified',
+          title: clause.text,
+          status: 'unclear',
+          exactPhrase: clause.text,
+          start: clause.start,
+          end: clause.end,
+          reason: uncertaintyReason || 'Could not be confidently placed into a requirement category.',
+          question: `Please clarify how "${clause.text}" applies to the project scope.`,
+        });
+      }
+    }
+  }
+
+  // Sort items by appearance order in original text
+  rawItems.sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const missingChecks = evaluateMissingChecks(text, rawItems);
+  const missingItems = missingChecks.filter((c) => c.status === 'missing');
+
+  return {
+    rawText: text,
+    items: rawItems,
+    vagueWords,
+    missingChecks,
+    missingItems,
+    counts: {
+      confirmed: rawItems.filter((i) => i.status === 'confirmed').length,
+      unclear: rawItems.filter((i) => i.status === 'unclear').length,
+      missing: missingItems.length,
+      excluded: rawItems.filter((i) => i.status === 'excluded').length,
+      vagueWords: vagueWords.length,
+    },
+  };
+}
+
+/**
+ * Evaluate the 11 required missing-detail checks against current items and request text.
+ * Exported so the store can recompute missing checks whenever the user relabels an item.
+ */
+export function evaluateMissingChecks(rawText, items) {
+  const text = String(rawText || '');
+
+  return MISSING_CHECKS.map((check) => {
+    const confirmedCategoryItem = check.categories.length
+      ? items.find((i) => i.status === 'confirmed' && check.categories.includes(i.category))
+      : null;
+
+    const unclearCategoryItem = check.categories.length
+      ? items.find((i) => i.status === 'unclear' && check.categories.includes(i.category))
+      : null;
+
+    // Special check for content ownership vs mere mention of "content"
+    let regexMatch = null;
+    if (check.matchText) {
+      regexMatch = text.match(check.matchText);
+    }
+
+    if (check.id === 'content') {
+      const contentItem = items.find(
+        (i) => i.category === 'responsibilities' && /\b(?:content|copy|text|images?|photos?|videos?|assets?)\b/i.test(i.exactPhrase)
+      );
+      if (contentItem) {
+        return {
+          ...check,
+          status: contentItem.status === 'confirmed' ? 'confirmed' : 'unclear',
+          evidence: contentItem.exactPhrase,
+          reason: contentItem.status === 'confirmed'
+            ? 'Content responsibility is stated.'
+            : 'Content responsibility is mentioned but unclear.',
+        };
+      }
+      if (regexMatch) {
+        return {
+          ...check,
+          status: 'unclear',
+          evidence: regexMatch[0],
+          reason: 'Content is mentioned, but ownership or readiness is not clearly confirmed.',
+        };
+      }
+      return {
+        ...check,
+        status: 'missing',
+        evidence: '',
+        reason: check.description,
+      };
+    }
+
+    if (check.id === 'pages') {
+      const pagesItem = items.find(
+        (i) =>
+          (i.category === 'deliverables' || i.category === 'features') &&
+          /\b(?:pages?|screens?|views?|templates?|dashboard|admin\s*panel|portal|sitemap|checkout|profile)\b/i.test(i.exactPhrase)
+      );
+      if (pagesItem && pagesItem.status === 'confirmed') {
+        return { ...check, status: 'confirmed', evidence: pagesItem.exactPhrase, reason: 'Pages or screens were referenced.' };
+      }
+      if (pagesItem && pagesItem.status === 'unclear') {
+        return { ...check, status: 'unclear', evidence: pagesItem.exactPhrase, reason: 'Pages or screens were mentioned but need confirmation.' };
+      }
+      if (regexMatch) {
+        return { ...check, status: 'unclear', evidence: regexMatch[0], reason: 'Pages or screens were mentioned without a complete list.' };
+      }
+      return { ...check, status: 'missing', evidence: '', reason: check.description };
+    }
+
+    if (check.id === 'design') {
+      const designItem = items.find(
+        (i) =>
+          (i.category === 'deliverables' || i.category === 'responsibilities' || i.category === 'constraints') &&
+          check.matchText.test(i.exactPhrase)
+      );
+      if (designItem && designItem.status === 'confirmed') {
+        return { ...check, status: 'confirmed', evidence: designItem.exactPhrase, reason: 'Design details were confirmed.' };
+      }
+      if (designItem || regexMatch) {
+        return {
+          ...check,
+          status: 'unclear',
+          evidence: designItem ? designItem.exactPhrase : regexMatch[0],
+          reason: 'Design was mentioned but deliverables or ownership need clarification.',
+        };
+      }
+      return { ...check, status: 'missing', evidence: '', reason: check.description };
+    }
+
+    if (check.id === 'hosting') {
+      const hostingItem = items.find(
+        (i) =>
+          (i.category === 'technologies' || i.category === 'responsibilities' || i.category === 'constraints' || i.category === 'deliverables') &&
+          check.matchText.test(i.exactPhrase)
+      );
+      if (hostingItem && hostingItem.status === 'confirmed') {
+        return { ...check, status: 'confirmed', evidence: hostingItem.exactPhrase, reason: 'Hosting or deployment details were stated.' };
+      }
+      if (hostingItem || regexMatch) {
+        return {
+          ...check,
+          status: 'unclear',
+          evidence: hostingItem ? hostingItem.exactPhrase : regexMatch[0],
+          reason: 'Hosting was mentioned but needs confirmation.',
+        };
+      }
+      return { ...check, status: 'missing', evidence: '', reason: check.description };
+    }
+
+    if (check.id === 'testing') {
+      const testingItem = items.find(
+        (i) =>
+          (i.category === 'acceptanceCriteria' || i.category === 'constraints' || i.category === 'responsibilities') &&
+          check.matchText.test(i.exactPhrase)
+      );
+      if (testingItem && testingItem.status === 'confirmed') {
+        return { ...check, status: 'confirmed', evidence: testingItem.exactPhrase, reason: 'Testing expectations were confirmed.' };
+      }
+      if (testingItem || regexMatch) {
+        return {
+          ...check,
+          status: 'unclear',
+          evidence: testingItem ? testingItem.exactPhrase : regexMatch[0],
+          reason: 'Testing was mentioned but needs clearer scope.',
+        };
+      }
+      return { ...check, status: 'missing', evidence: '', reason: check.description };
+    }
+
+    if (check.id === 'revisions') {
+      const revItem = items.find((i) => check.matchText.test(i.exactPhrase));
+      if (revItem && revItem.status === 'confirmed') {
+        return { ...check, status: 'confirmed', evidence: revItem.exactPhrase, reason: 'Revision allowance was explicitly stated.' };
+      }
+      if (revItem || regexMatch) {
+        return {
+          ...check,
+          status: 'unclear',
+          evidence: revItem ? revItem.exactPhrase : regexMatch[0],
+          reason: 'Revisions were mentioned but the exact allowance needs confirmation.',
+        };
+      }
+      return { ...check, status: 'missing', evidence: '', reason: check.description };
+    }
+
+    if (confirmedCategoryItem) {
+      return {
+        ...check,
+        status: 'confirmed',
+        evidence: confirmedCategoryItem.exactPhrase,
+        reason: `${check.label} explicitly stated.`,
+      };
+    }
+
+    if (unclearCategoryItem) {
+      return {
+        ...check,
+        status: 'unclear',
+        evidence: unclearCategoryItem.exactPhrase,
+        reason: `${check.label} mentioned vaguely or uncertainly.`,
+      };
+    }
+
+    if (regexMatch) {
+      // Avoid treating "student registration" alone as full confirmed targetUsers unless framed clearly
+      const matchText = regexMatch[0];
+      const isExplicitAudience = /\b(?:target\s+(?:users?|audience)|for\s+(?:students?|teachers?|faculty|staff|customers?|clients?|patients?|doctors?|members?|visitors?|admins?|managers?|freelancers?|agencies?|teams?|employees?|buyers?|sellers?|parents?|kids?|beginners?|businesses?|startups?))\b/i.test(matchText);
+      return {
+        ...check,
+        status: isExplicitAudience ? 'confirmed' : 'unclear',
+        evidence: matchText,
+        reason: isExplicitAudience
+          ? `${check.label} explicitly mentioned.`
+          : `${check.label} mentioned without full detail.`,
+      };
+    }
+
+    return {
+      ...check,
+      status: 'missing',
+      evidence: '',
+      reason: check.description,
+    };
+  });
+}

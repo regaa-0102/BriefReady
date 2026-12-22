@@ -1,0 +1,155 @@
+import { describe, it, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  addQuestion,
+  addTask,
+  clearAll,
+  formatBriefAsText,
+  formatQuestionsAsText,
+  getCounts,
+  getState,
+  hasUnsavedWork,
+  resetBriefSection,
+  resetProgressUpdate,
+  runAnalysis,
+  updateBriefSection,
+  updateItemStatus,
+  updateProgressText,
+  updateQuestion,
+  updateTask,
+} from '../js/state/store.js';
+
+describe('BriefReady store sync & edit protection', () => {
+  beforeEach(() => {
+    clearAll();
+  });
+
+  it('starts empty with no fake data and no unsaved work', () => {
+    const state = getState();
+    assert.equal(state.analyzed, false);
+    assert.equal(hasUnsavedWork(), false);
+    assert.deepEqual(getCounts(), {
+      confirmed: 0,
+      unclear: 0,
+      missing: 0,
+      excluded: 0,
+      vagueWords: 0,
+      openQuestions: 0,
+      tasksTotal: 0,
+      tasksDone: 0,
+    });
+  });
+
+  it('builds brief strictly from Confirmed items and marks rest "To be confirmed"', () => {
+    runAnalysis('We might use React. No payment gateway needed.');
+    const state = getState();
+
+    // React is unclear, so technologies brief section must be "To be confirmed"
+    assert.equal(state.briefSections.technologies.value, 'To be confirmed');
+    assert.equal(state.briefSections.budget.value, 'To be confirmed');
+    assert.equal(state.briefSections.features.value, 'To be confirmed');
+    // Excluded item appears in exclusions
+    assert.match(state.briefSections.exclusions.value, /payment gateway/i);
+
+    const txt = formatBriefAsText();
+    assert.match(txt, /To be confirmed/);
+  });
+
+  it('syncs downstream views when relabelling without overwriting hand-edited text', () => {
+    runAnalysis('We might use React. Build a website.');
+    let state = getState();
+    const reactItem = state.items.find((i) => /react/i.test(i.exactPhrase));
+    assert.ok(reactItem);
+    assert.equal(reactItem.status, 'unclear');
+
+    // Hand-edit the technologies brief section AND the React question
+    updateBriefSection('technologies', 'Custom note: waiting on team vote.');
+    const reactQ = state.questions.find((q) => q.sourceKey === `item:${reactItem.id}`);
+    assert.ok(reactQ);
+    updateQuestion(reactQ.id, { text: 'Custom edited question about React?' });
+
+    // Relabel React from unclear -> confirmed
+    updateItemStatus(reactItem.id, 'confirmed');
+    state = getState();
+
+    // Brief autoValue updated to include React, BUT user-edited value is preserved!
+    assert.match(state.briefSections.technologies.autoValue, /React/i);
+    assert.equal(state.briefSections.technologies.value, 'Custom note: waiting on team vote.');
+    assert.equal(state.briefSections.technologies.userEdited, true);
+
+    // Checklist received a new task for React automatically
+    assert.ok(state.checklist.some((t) => t.sourceItemId === reactItem.id));
+
+    // Hand-edited question was kept and flagged sourceOutdated instead of silently deleted
+    const preservedQ = state.questions.find((q) => q.id === reactQ.id);
+    assert.ok(preservedQ);
+    assert.equal(preservedQ.text, 'Custom edited question about React?');
+    assert.equal(preservedQ.sourceOutdated, true);
+
+    // Explicit reset restores regenerated brief text
+    resetBriefSection('technologies');
+    assert.match(getState().briefSections.technologies.value, /React/i);
+  });
+
+  it('only describes Done tasks as completed in Progress Update', () => {
+    runAnalysis('Build a college website with student registration by 25 December.');
+    let state = getState();
+    assert.ok(state.checklist.length >= 2);
+
+    // Initially none are Done
+    assert.match(state.progressUpdate.text, /No tasks are marked as completed yet/i);
+
+    const [first, second] = state.checklist;
+    updateTask(first.id, { status: 'In Progress' });
+    updateTask(second.id, { status: 'Waiting on Client' });
+    state = getState();
+
+    // Still zero completed!
+    assert.match(state.progressUpdate.text, /0 of \d+ tasks completed/i);
+    assert.match(state.progressUpdate.text, /No tasks are marked as completed yet/i);
+
+    // Mark only the first task Done
+    updateTask(first.id, { status: 'Done' });
+    state = getState();
+    assert.match(state.progressUpdate.text, /1 of \d+ tasks completed/i);
+
+    const completedSection = state.progressUpdate.text.split('In Progress:')[0];
+    assert.ok(completedSection.includes(first.title));
+    assert.ok(!completedSection.includes(second.title));
+
+    // Hand-edit progress update, then change another task -> must NOT overwrite hand edit
+    updateProgressText('My custom client note.');
+    updateTask(second.id, { status: 'Done' });
+    state = getState();
+    assert.equal(state.progressUpdate.text, 'My custom client note.');
+    assert.match(state.progressUpdate.autoText, /2 of \d+ tasks completed/i);
+
+    // Explicit reset brings latest real status back
+    resetProgressUpdate();
+    assert.match(getState().progressUpdate.text, /2 of \d+ tasks completed/i);
+  });
+
+  it('deduplicates questions and sorts High / Medium / Low', () => {
+    runAnalysis('Build a modern website quickly.');
+    const addedDup = addQuestion({ text: '  what is the approved budget or spending limit for this project  ', priority: 'Low' });
+    assert.equal(addedDup, false, 'duplicate question should be rejected');
+
+    addQuestion({ text: 'Will analytics be required?', priority: 'Low' });
+    const qs = getState().questions;
+    const rank = { High: 0, Medium: 1, Low: 2 };
+    for (let i = 1; i < qs.length; i += 1) {
+      assert.ok(rank[qs[i - 1].priority] <= rank[qs[i].priority], 'questions must be sorted High -> Medium -> Low');
+    }
+
+    const formatted = formatQuestionsAsText();
+    assert.match(formatted, /\[High\]/);
+    assert.match(formatted, /\[Low\]/);
+  });
+
+  it('supports adding custom tasks and tracks unsaved work', () => {
+    assert.equal(hasUnsavedWork(), false);
+    addTask({ title: 'Send kickoff agenda', owner: 'Team', status: 'To Do' });
+    assert.equal(hasUnsavedWork(), true);
+    assert.equal(getState().checklist.length, 1);
+  });
+});

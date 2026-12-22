@@ -1,5 +1,10 @@
 import { ROUTES, getRouteFromHash, getRouteMeta, navigate } from './router.js';
+import { getCounts, getState, hasUnsavedWork, subscribe } from './state/store.js';
 import { clear, h, icon, renderEmptyState } from './utils/dom.js';
+import { renderOverview } from './views/overview.js';
+import { renderNewRequest } from './views/newRequest.js';
+import { renderAnalysis } from './views/analysis.js';
+import { renderMissingDetails } from './views/missingDetails.js';
 
 // In-memory theme state (no localStorage, sessionStorage, or cookies).
 let currentTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -7,8 +12,14 @@ let currentTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme
   : 'light';
 
 let currentRoute = getRouteFromHash();
-let hasUnsavedWork = false;
 let lastMenuTrigger = null;
+
+const VIEW_RENDERERS = {
+  overview: renderOverview,
+  'new-request': renderNewRequest,
+  analysis: renderAnalysis,
+  'missing-details': renderMissingDetails,
+};
 
 function applyTheme(theme) {
   currentTheme = theme === 'dark' ? 'dark' : 'light';
@@ -96,7 +107,19 @@ function renderSidebarNav() {
   if (!nav) return;
   clear(nav);
 
+  const state = getState();
+  const counts = getCounts();
+  const badgeFor = (id) => {
+    if (!state.analyzed) return null;
+    if (id === 'analysis') return counts.confirmed + counts.unclear;
+    if (id === 'missing-details') return counts.missing;
+    if (id === 'checklist') return counts.tasksTotal;
+    if (id === 'questions') return counts.openQuestions;
+    return null;
+  };
+
   for (const route of ROUTES) {
+    const badgeVal = badgeFor(route.id);
     const link = h(
       'a',
       {
@@ -110,9 +133,24 @@ function renderSidebarNav() {
         { class: 'nav-item-main' },
         h('span', { class: 'nav-item-icon' }, icon(route.icon, 17)),
         h('span', { class: 'nav-item-label', text: route.label })
-      )
+      ),
+      badgeVal !== null ? h('span', { class: 'nav-badge', text: String(badgeVal) }) : null
     );
     nav.appendChild(link);
+  }
+}
+
+function updateSessionIndicator() {
+  const indicator = document.getElementById('session-indicator');
+  if (!indicator) return;
+  const state = getState();
+  if (state.analyzed) {
+    const c = getCounts();
+    indicator.classList.add('is-active');
+    indicator.textContent = `${c.confirmed} confirmed · ${c.unclear} unclear · ${c.missing} missing`;
+  } else {
+    indicator.classList.remove('is-active');
+    indicator.textContent = 'No active request';
   }
 }
 
@@ -127,22 +165,28 @@ function renderCurrentView() {
   document.title = `${meta.label} · BriefReady – Project Brief Review`;
 
   renderSidebarNav();
+  updateSessionIndicator();
 
   const main = document.getElementById('main-content');
   if (!main) return;
   clear(main);
 
-  const wrapper = h('div', { class: 'stack view-enter' });
-  wrapper.appendChild(
-    renderEmptyState({
-      iconName: meta.icon,
-      title: meta.label,
-      description: 'App shell ready. Views will be connected in the upcoming build phases.',
-      actionLabel: 'Go to New Request',
-      onAction: () => navigate('new-request'),
-    })
-  );
-  main.appendChild(wrapper);
+  const renderer = VIEW_RENDERERS[currentRoute];
+  if (renderer) {
+    main.appendChild(renderer());
+  } else {
+    const wrapper = h('div', { class: 'stack view-enter' });
+    wrapper.appendChild(
+      renderEmptyState({
+        iconName: meta.icon,
+        title: meta.label,
+        description: 'This view will be added in Phase 4.',
+        actionLabel: 'Back to Analysis',
+        onAction: () => navigate('analysis'),
+      })
+    );
+    main.appendChild(wrapper);
+  }
 }
 
 function bindEvents() {
@@ -174,9 +218,13 @@ function bindEvents() {
   });
 
   window.addEventListener('beforeunload', (e) => {
-    if (!hasUnsavedWork) return;
+    if (!hasUnsavedWork()) return;
     e.preventDefault();
     e.returnValue = '';
+  });
+
+  subscribe(() => {
+    renderCurrentView();
   });
 }
 

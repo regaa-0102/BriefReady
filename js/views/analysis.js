@@ -1,0 +1,373 @@
+import { CATEGORIES } from '../engine/rules.js';
+import { getState, setAnalysisFilters, updateItemDetails, updateItemStatus } from '../state/store.js';
+import { navigate } from '../router.js';
+import { h, icon, renderEmptyState, showToast, statusBadge } from '../utils/dom.js';
+
+/**
+ * Safely build highlighted DOM nodes from rawText using exact span offsets.
+ * Priority when spans overlap: vague > excluded > unclear > confirmed.
+ */
+function buildHighlightedRequest(rawText, items, vagueWords) {
+  const container = h('div', { class: 'request-preview', 'aria-label': 'Original client request with highlights' });
+  if (!rawText) return container;
+
+  const boundaries = new Set([0, rawText.length]);
+  const spans = [];
+
+  for (const item of items) {
+    if (typeof item.start === 'number' && typeof item.end === 'number' && item.end > item.start) {
+      boundaries.add(item.start);
+      boundaries.add(item.end);
+      spans.push({
+        start: item.start,
+        end: item.end,
+        type: item.status === 'excluded' ? 'excluded' : item.status === 'unclear' ? 'unclear' : 'confirmed',
+        priority: item.status === 'excluded' ? 3 : item.status === 'unclear' ? 2 : 1,
+        label: `${item.status.toUpperCase()} (${item.categoryLabel}): ${item.title}`,
+      });
+    }
+  }
+
+  for (const v of vagueWords) {
+    if (typeof v.start === 'number' && typeof v.end === 'number' && v.end > v.start) {
+      boundaries.add(v.start);
+      boundaries.add(v.end);
+      spans.push({
+        start: v.start,
+        end: v.end,
+        type: 'vague',
+        priority: 4,
+        label: `VAGUE WORD "${v.term}": ${v.why}`,
+      });
+    }
+  }
+
+  const points = Array.from(boundaries).filter((p) => p >= 0 && p <= rawText.length).sort((a, b) => a - b);
+
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const segStart = points[i];
+    const segEnd = points[i + 1];
+    if (segEnd <= segStart) continue;
+
+    const segText = rawText.slice(segStart, segEnd);
+    const covering = spans
+      .filter((s) => s.start <= segStart && s.end >= segEnd)
+      .sort((a, b) => b.priority - a.priority);
+
+    if (!covering.length) {
+      container.appendChild(document.createTextNode(segText));
+    } else {
+      const top = covering[0];
+      const titleTip = covering.map((c) => c.label).join(' | ');
+      const mark = h('mark', {
+        class: `hl hl-${top.type}`,
+        title: titleTip,
+        text: segText,
+      });
+      container.appendChild(mark);
+    }
+  }
+
+  return container;
+}
+
+export function renderAnalysis() {
+  const state = getState();
+  const wrapper = h('div', { class: 'stack view-enter' });
+
+  if (!state.analyzed) {
+    wrapper.appendChild(
+      renderEmptyState({
+        iconName: 'analysis',
+        title: 'No request analysed yet',
+        description: 'Paste a client request on the New Request view to inspect highlights, extracted items, and vague wording.',
+        actionLabel: 'Go to New Request',
+        onAction: () => navigate('new-request'),
+      })
+    );
+    return wrapper;
+  }
+
+  const counts = {
+    all: state.items.length,
+    confirmed: state.items.filter((i) => i.status === 'confirmed').length,
+    unclear: state.items.filter((i) => i.status === 'unclear').length,
+    excluded: state.items.filter((i) => i.status === 'excluded').length,
+  };
+
+  // Two-column layout: original highlighted request on left, results on right
+  const layout = h('div', { class: 'grid-analysis' });
+
+  // Left panel
+  const leftCol = h('div', { class: 'stack-sm' });
+  leftCol.appendChild(
+    h(
+      'section',
+      { class: 'card' },
+      h(
+        'div',
+        { class: 'card-header' },
+        h(
+          'div',
+          {},
+          h('h2', { class: 'card-title', text: 'Original Request' }),
+          h('p', { class: 'card-subtitle', text: 'Hover highlighted phrases to see why they were flagged.' })
+        ),
+        h('button', { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => navigate('new-request') }, 'Edit Request')
+      ),
+      buildHighlightedRequest(state.rawText, state.items, state.vagueWords),
+      h(
+        'div',
+        { class: 'legend-row', 'aria-label': 'Highlight legend' },
+        statusBadge('confirmed'),
+        statusBadge('unclear'),
+        statusBadge('excluded'),
+        statusBadge('vague')
+      )
+    )
+  );
+
+  // Vague wording explanations
+  const vagueCard = h(
+    'section',
+    { class: 'card stack-sm' },
+    h(
+      'div',
+      { class: 'card-header' },
+      h(
+        'div',
+        {},
+        h('h2', { class: 'card-title', text: `Vague Wording (${state.vagueWords.length})` }),
+        h('p', { class: 'card-subtitle', text: 'Subjective words that should be clarified before starting work.' })
+      )
+    )
+  );
+
+  if (state.vagueWords.length === 0) {
+    vagueCard.appendChild(h('p', { class: 'item-card-body', text: 'No common vague trigger words were detected.' }));
+  } else {
+    for (const v of state.vagueWords) {
+      vagueCard.appendChild(
+        h(
+          'article',
+          { class: 'item-card' },
+          h(
+            'div',
+            { class: 'item-card-header' },
+            statusBadge('vague', `"${v.exactPhrase}"`),
+            h('span', { class: 'field-hint', text: `Rule: ${v.term}` })
+          ),
+          h('p', { class: 'item-card-body' }, h('strong', { text: 'Why it is vague: ' }), v.why),
+          h('p', { class: 'item-card-body' }, h('strong', { text: 'What to ask: ' }), v.question)
+        )
+      );
+    }
+  }
+  leftCol.appendChild(vagueCard);
+
+  // Right panel: filterable extracted items
+  const rightCol = h('section', { class: 'card stack-sm' });
+
+  const statusFilters = [
+    { id: 'all', label: `All (${counts.all})` },
+    { id: 'confirmed', label: `Confirmed (${counts.confirmed})` },
+    { id: 'unclear', label: `Unclear (${counts.unclear})` },
+    { id: 'excluded', label: `Excluded (${counts.excluded})` },
+  ];
+
+  const categorySelect = h(
+    'select',
+    {
+      id: 'analysis-category-filter',
+      class: 'select',
+      'aria-label': 'Filter by category',
+      onChange: (e) => setAnalysisFilters({ category: e.target.value }),
+    },
+    h('option', { value: 'all', text: 'All categories', selected: state.analysisCategoryFilter === 'all' }),
+    ...CATEGORIES.map((c) =>
+      h('option', {
+        value: c.id,
+        text: c.label,
+        selected: state.analysisCategoryFilter === c.id,
+      })
+    )
+  );
+
+  rightCol.appendChild(
+    h(
+      'div',
+      { class: 'card-header' },
+      h(
+        'div',
+        {},
+        h('h2', { class: 'card-title', text: 'Extracted Items' }),
+        h('p', {
+          class: 'card-subtitle',
+          text: 'Changing a label updates Brief, Checklist, Questions, Missing Details, and Overview.',
+        })
+      ),
+      h('div', { style: 'min-width:190px;' }, categorySelect)
+    )
+  );
+
+  rightCol.appendChild(
+    h(
+      'div',
+      { class: 'filter-bar', role: 'group', 'aria-label': 'Filter extracted items by status' },
+      ...statusFilters.map((f) =>
+        h('button', {
+          type: 'button',
+          class: `filter-pill ${state.analysisFilter === f.id ? 'is-active' : ''}`,
+          'aria-pressed': String(state.analysisFilter === f.id),
+          text: f.label,
+          onClick: () => setAnalysisFilters({ status: f.id }),
+        })
+      )
+    )
+  );
+
+  const filtered = state.items.filter((item) => {
+    const okStatus = state.analysisFilter === 'all' || item.status === state.analysisFilter;
+    const okCat = state.analysisCategoryFilter === 'all' || item.category === state.analysisCategoryFilter;
+    return okStatus && okCat;
+  });
+
+  if (filtered.length === 0) {
+    rightCol.appendChild(
+      h('p', { class: 'item-card-body', text: 'No extracted items match the current filters.' })
+    );
+  } else {
+    const list = h('div', { class: 'stack-sm' });
+    for (const item of filtered) {
+      list.appendChild(renderAnalysisItemCard(item));
+    }
+    rightCol.appendChild(list);
+  }
+
+  layout.appendChild(leftCol);
+  layout.appendChild(rightCol);
+  wrapper.appendChild(layout);
+  return wrapper;
+}
+
+function renderAnalysisItemCard(item) {
+  let isEditing = false;
+
+  const card = h('article', { class: 'item-card' });
+
+  const renderViewMode = () => {
+    while (card.firstChild) card.removeChild(card.firstChild);
+
+    const statusSelect = h(
+      'select',
+      {
+        class: 'select',
+        style: 'width:auto;padding:0.32rem 0.6rem;font-size:0.8rem;',
+        'aria-label': `Label for ${item.title}`,
+        onChange: (e) => {
+          updateItemStatus(item.id, e.target.value);
+          showToast(`Updated label to ${e.target.value}. Downstream views synced.`, 'success');
+        },
+      },
+      h('option', { value: 'confirmed', text: 'Confirmed', selected: item.status === 'confirmed' }),
+      h('option', { value: 'unclear', text: 'Unclear', selected: item.status === 'unclear' }),
+      h('option', { value: 'excluded', text: 'Excluded', selected: item.status === 'excluded' })
+    );
+
+    card.appendChild(
+      h(
+        'div',
+        { class: 'item-card-header' },
+        h('div', { class: 'btn-group' }, statusBadge(item.status), h('span', { class: 'badge badge-neutral', text: item.categoryLabel })),
+        item.userEdited ? h('span', { class: 'badge badge-neutral', text: 'Edited' }) : null
+      )
+    );
+    card.appendChild(h('h3', { class: 'item-card-title', text: item.title }));
+    if (item.reason) {
+      card.appendChild(h('p', { class: 'item-card-body', text: item.reason }));
+    }
+    card.appendChild(
+      h(
+        'blockquote',
+        { class: 'evidence-quote', 'aria-label': 'Exact phrase from request' },
+        `Exact phrase: "${item.exactPhrase}"`
+      )
+    );
+    card.appendChild(
+      h(
+        'div',
+        { class: 'item-card-footer' },
+        h('div', { class: 'btn-group' }, h('span', { class: 'field-hint', text: 'Label:' }), statusSelect),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-ghost btn-sm',
+            onClick: () => {
+              isEditing = true;
+              renderEditMode();
+            },
+          },
+          icon('edit', 14),
+          'Edit'
+        )
+      )
+    );
+  };
+
+  const renderEditMode = () => {
+    while (card.firstChild) card.removeChild(card.firstChild);
+
+    const titleInput = h('input', { type: 'text', class: 'input', value: item.title, 'aria-label': 'Item title' });
+    const catSelect = h(
+      'select',
+      { class: 'select', 'aria-label': 'Item category' },
+      ...CATEGORIES.map((c) => h('option', { value: c.id, text: c.label, selected: item.category === c.id }))
+    );
+    const reasonInput = h('textarea', { class: 'textarea', style: 'min-height:70px;', value: item.reason || '', 'aria-label': 'Explanation or note' });
+
+    card.appendChild(
+      h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Item Title' }), titleInput),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Category' }), catSelect),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Explanation / Note' }), reasonInput),
+      h(
+        'div',
+        { class: 'item-card-footer' },
+        h('span', { class: 'field-hint', text: `Evidence locked: "${item.exactPhrase}"` }),
+        h(
+          'div',
+          { class: 'btn-group' },
+          h('button', {
+            type: 'button',
+            class: 'btn btn-secondary btn-sm',
+            onClick: () => {
+              isEditing = false;
+              renderViewMode();
+            },
+          }, 'Cancel'),
+          h('button', {
+            type: 'button',
+            class: 'btn btn-primary btn-sm',
+            onClick: () => {
+              if (!titleInput.value.trim()) {
+                showToast('Title cannot be empty.', 'error');
+                titleInput.focus();
+                return;
+              }
+              updateItemDetails(item.id, {
+                title: titleInput.value,
+                category: catSelect.value,
+                reason: reasonInput.value,
+              });
+              showToast('Item updated.', 'success');
+            },
+          }, 'Save')
+        )
+      )
+    );
+    titleInput.focus();
+  };
+
+  renderViewMode();
+  return card;
+}

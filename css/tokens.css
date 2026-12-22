@@ -1,0 +1,152 @@
+:root {
+  /* Typography */
+  --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, "Liberation Mono", Menlo, monospace;
+
+  /* Spacing scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+
+  /* Radius */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-pill: 999px;
+
+  /* Layout sizes */
+  --sidebar-width: 256px;
+  --topbar-height: 68px;
+
+  /* Light theme (default): White, Navy & Light Grey */
+  --bg-app: #f3f5f8;
+  --bg-surface: #ffffff;
+  --bg-surface-subtle: #f7f9fc;
+  --bg-surface-hover: #eef2f7;
+  --bg-sidebar: #0f2342;
+  --bg-sidebar-hover: rgba(255, 255, 255, 0.08);
+  --bg-sidebar-active: rgba(255, 255, 255, 0.14);
+
+  --text-primary: #102138;
+  --text-secondary: #4a5a70;
+  --text-muted: #66758a;
+  --text-inverse: #ffffff;
+  --text-sidebar: #d7e1ef;
+  --text-sidebar-muted: #9ab0cc;
+
+  --border-subtle: #e2e8f0;
+  --border-strong: #c8d3e1;
+  --border-sidebar: rgba(255, 255, 255, 0.1);
+
+  --navy-900: #0b1930;
+  --navy-800: #0f2342;
+  --navy-700: #16325c;
+  --navy-600: #234982;
+  --navy-100: #e8eef7;
+  --navy-50: #f2f6fb;
+
+  --accent: #16325c;
+  --accent-hover: #0f2342;
+  --accent-text: #ffffff;
+  --focus-ring: #2f66b0;
+
+  /* Status colors (always paired with text labels & icons) */
+  --status-confirmed-bg: #e7f6ef;
+  --status-confirmed-border: #a7d9c2;
+  --status-confirmed-text: #155c3e;
+  --status-confirmed-solid: #1e7c55;
+
+  --status-unclear-bg: #fef5e4;
+  --status-unclear-border: #f0cfa0;
+  --status-unclear-text: #7c4d09;
+  --status-unclear-solid: #b7791f;
+
+  --status-missing-bg: #fdecec;
+  --status-missing-border: #efb6b6;
+  --status-missing-text: #842029;
+  --status-missing-solid: #b4343e;
+
+  --status-excluded-bg: #edf1f7;
+  --status-excluded-border: #c5d0de;
+  --status-excluded-text: #364559;
+  --status-excluded-solid: #53657d;
+
+  --status-vague-bg: #f3edfc;
+  --status-vague-border: #d2bff0;
+  --status-vague-text: #4c2882;
+
+  /* Shadows */
+  --shadow-xs: 0 1px 2px rgba(15, 35, 66, 0.05);
+  --shadow-sm: 0 2px 6px rgba(15, 35, 66, 0.06);
+  --shadow-md: 0 8px 24px rgba(15, 35, 66, 0.1);
+  --shadow-lg: 0 16px 40px rgba(15, 35, 66, 0.16);
+
+  /* Transitions */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --duration-fast: 140ms;
+  --duration-normal: 220ms;
+}
+
+[data-theme="dark"] {
+  --bg-app: #0a1424;
+  --bg-surface: #112038;
+  --bg-surface-subtle: #162946;
+  --bg-surface-hover: #1d3354;
+  --bg-sidebar: #08101e;
+  --bg-sidebar-hover: rgba(255, 255, 255, 0.07);
+  --bg-sidebar-active: rgba(148, 184, 232, 0.18);
+
+  --text-primary: #edf2f9;
+  --text-secondary: #bcc8da;
+  --text-muted: #93a4bc;
+  --text-inverse: #0b1930;
+  --text-sidebar: #dbe4f2;
+  --text-sidebar-muted: #8fa3bf;
+
+  --border-subtle: #243857;
+  --border-strong: #354e73;
+  --border-sidebar: rgba(255, 255, 255, 0.08);
+
+  --navy-100: #1b3152;
+  --navy-50: #14253f;
+
+  --accent: #dce8f8;
+  --accent-hover: #ffffff;
+  --accent-text: #0b1930;
+  --focus-ring: #7fb0f0;
+
+  --status-confirmed-bg: #11342a;
+  --status-confirmed-border: #25644e;
+  --status-confirmed-text: #92e3be;
+  --status-confirmed-solid: #3ba87c;
+
+  --status-unclear-bg: #36260e;
+  --status-unclear-border: #6e4e1a;
+  --status-unclear-text: #f7cf86;
+  --status-unclear-solid: #d99b38;
+
+  --status-missing-bg: #3a161b;
+  --status-missing-border: #722c36;
+  --status-missing-text: #f7a7b0;
+  --status-missing-solid: #dc5b67;
+
+  --status-excluded-bg: #1b2c46;
+  --status-excluded-border: #395070;
+  --status-excluded-text: #c2d0e3;
+  --status-excluded-solid: #7e94b3;
+
+  --status-vague-bg: #271a42;
+  --status-vague-border: #513782;
+  --status-vague-text: #cfb8f7;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 20px 44px rgba(0, 0, 0, 0.52);
+}

@@ -1,6 +1,14 @@
-import { ROUTES, getRouteFromHash, getRouteMeta, navigate } from './router.js';
-import { getCounts, getState, hasUnsavedWork, subscribe } from './state/store.js';
-import { clear, h, icon, renderEmptyState } from './utils/dom.js';
+import {
+  getDefaultRouteForUser,
+  getRouteFromHash,
+  getRouteMeta,
+  getVisibleRoutesForUser,
+  isRouteAllowed,
+  navigate,
+} from './router.js';
+import { getCounts, getCurrentUser, getState, hasUnsavedWork, signOut, subscribe } from './state/store.js';
+import { clear, h, icon, renderEmptyState, showToast } from './utils/dom.js';
+import { renderClientLogin, renderFreelancerLogin, renderLanding } from './views/auth.js';
 import { renderOverview } from './views/overview.js';
 import { renderNewRequest } from './views/newRequest.js';
 import { renderAnalysis } from './views/analysis.js';
@@ -19,7 +27,26 @@ let currentTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme
 let currentRoute = getRouteFromHash();
 let lastMenuTrigger = null;
 
+const renderDemoPlaceholder = (title, desc) => () =>
+  h(
+    'div',
+    { class: 'stack view-enter' },
+    renderEmptyState({
+      iconName: 'overview',
+      title,
+      description: desc,
+    })
+  );
+
 const VIEW_RENDERERS = {
+  landing: renderLanding,
+  'client-login': renderClientLogin,
+  'freelancer-login': renderFreelancerLogin,
+  'client-dashboard': renderDemoPlaceholder('Client Dashboard', 'Client pool submission and project view.'),
+  'client-brief': renderDemoPlaceholder('Project Brief', 'Read-only client brief.'),
+  'client-questions': renderDemoPlaceholder('Questions & Replies', 'Answer freelancer questions.'),
+  'client-updates': renderDemoPlaceholder('Progress Updates', 'View updates sent by freelancer.'),
+  'freelancer-dashboard': renderDemoPlaceholder('Pool & Projects', 'Accept requests from the common pool.'),
   overview: renderOverview,
   'new-request': renderNewRequest,
   analysis: renderAnalysis,
@@ -121,10 +148,11 @@ function renderSidebarNav() {
   if (!nav) return;
   clear(nav);
 
+  const user = getCurrentUser();
   const state = getState();
   const counts = getCounts();
   const badgeFor = (id) => {
-    if (!state.analyzed) return null;
+    if (!user || user.role !== 'freelancer' || !state.analyzed) return null;
     if (id === 'analysis') return counts.confirmed + counts.unclear;
     if (id === 'missing-details') return counts.missing;
     if (id === 'checklist') return counts.tasksTotal;
@@ -132,7 +160,7 @@ function renderSidebarNav() {
     return null;
   };
 
-  for (const route of ROUTES) {
+  for (const route of getVisibleRoutesForUser(user)) {
     const badgeVal = badgeFor(route.id);
     const link = h(
       'a',
@@ -152,19 +180,51 @@ function renderSidebarNav() {
     );
     nav.appendChild(link);
   }
+
+  if (user) {
+    nav.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'nav-item',
+          style: 'background:transparent;border:0;cursor:pointer;text-align:left;margin-top:8px;',
+          onClick: () => {
+            setDrawerOpen(false);
+            signOut();
+            showToast('Signed out. Demo session data preserved in memory.');
+            navigate('landing');
+          },
+        },
+        h(
+          'span',
+          { class: 'nav-item-main' },
+          h('span', { class: 'nav-item-icon' }, icon('logout', 17)),
+          h('span', { class: 'nav-item-label', text: 'Switch user / Sign out' })
+        )
+      )
+    );
+  }
 }
 
 function updateSessionIndicator() {
   const indicator = document.getElementById('session-indicator');
   if (!indicator) return;
+  const user = getCurrentUser();
   const state = getState();
-  if (state.analyzed) {
+  if (!user) {
+    indicator.classList.remove('is-active');
+    indicator.textContent = 'Demo simulation · Signed out';
+    return;
+  }
+  const roleTag = user.role === 'client' ? 'Client' : 'Freelancer';
+  if (user.role === 'freelancer' && state.analyzed) {
     const c = getCounts();
     indicator.classList.add('is-active');
-    indicator.textContent = `${c.confirmed} confirmed · ${c.unclear} unclear · ${c.missing} missing`;
+    indicator.textContent = `${roleTag}: ${user.email} · ${c.confirmed} confirmed`;
   } else {
-    indicator.classList.remove('is-active');
-    indicator.textContent = 'No active request';
+    indicator.classList.add('is-active');
+    indicator.textContent = `${roleTag}: ${user.email}`;
   }
 }
 
@@ -179,7 +239,24 @@ function findFocusTarget(container, key) {
 }
 
 function renderCurrentView({ preserveUI = false } = {}) {
-  currentRoute = getRouteFromHash();
+  const user = getCurrentUser();
+  const requestedRoute = getRouteFromHash();
+  if (!isRouteAllowed(requestedRoute, user)) {
+    const fallback = getDefaultRouteForUser(user);
+    if (user && requestedRoute !== 'landing' && requestedRoute !== 'client-login' && requestedRoute !== 'freelancer-login') {
+      showToast('Access restricted for your role.', 'error');
+    }
+    window.location.replace(`#/${fallback}`);
+    currentRoute = fallback;
+  } else {
+    currentRoute = requestedRoute;
+  }
+
+  const brandLink = document.getElementById('brand-link');
+  if (brandLink) {
+    brandLink.setAttribute('href', `#/${getDefaultRouteForUser(user)}`);
+  }
+
   const meta = getRouteMeta(currentRoute);
 
   const titleEl = document.getElementById('page-title');
@@ -314,6 +391,6 @@ renderStaticChrome();
 applyTheme(currentTheme);
 bindEvents();
 if (!window.location.hash) {
-  window.location.replace('#/overview');
+  window.location.replace(`#/${getDefaultRouteForUser(getCurrentUser())}`);
 }
 renderCurrentView();

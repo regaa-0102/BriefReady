@@ -3,6 +3,11 @@ import { CATEGORY_MAP, CATEGORY_PRIORITY } from '../engine/rules.js';
 
 const PRIORITY_ORDER = { High: 0, Medium: 1, Low: 2 };
 export const TASK_STATUSES = ['To Do', 'In Progress', 'Done', 'Waiting on Client'];
+export const DEMO_CLIENT_ACCOUNTS = Array.from({ length: 9 }, (_, i) => `client_${i + 1}@brief.test`);
+export const DEMO_FREELANCER_ACCOUNTS = Array.from({ length: 3 }, (_, i) => `freelancer_${i + 1}@brief.test`);
+
+const CLIENT_SET = new Set(DEMO_CLIENT_ACCOUNTS);
+const FREELANCER_SET = new Set(DEMO_FREELANCER_ACCOUNTS);
 
 const BRIEF_SECTIONS = [
   { id: 'projectType', label: 'Project Type' },
@@ -140,6 +145,7 @@ function createInitialState() {
 }
 
 let state = createInitialState();
+let currentUser = null;
 const listeners = new Set();
 
 function nextId(prefix) {
@@ -392,6 +398,47 @@ export function subscribe(listener) {
   return () => listeners.delete(listener);
 }
 
+export function getCurrentUser() {
+  return currentUser;
+}
+
+export function signInClient(email) {
+  const normalized = String(email || '').trim().toLowerCase();
+  if (!normalized) {
+    return { ok: false, error: 'Please enter a demo client email (client_1@brief.test to client_9@brief.test).' };
+  }
+  if (FREELANCER_SET.has(normalized)) {
+    return { ok: false, error: 'Freelancer accounts cannot sign in on the Client Login page. Use Freelancer Login instead.' };
+  }
+  if (!CLIENT_SET.has(normalized)) {
+    return { ok: false, error: 'Unknown client email. Allowed accounts: client_1@brief.test to client_9@brief.test.' };
+  }
+  currentUser = { role: 'client', email: normalized };
+  notify();
+  return { ok: true, user: currentUser };
+}
+
+export function signInFreelancer(email) {
+  const normalized = String(email || '').trim().toLowerCase();
+  if (!normalized) {
+    return { ok: false, error: 'Please enter a demo freelancer email (freelancer_1@brief.test to freelancer_3@brief.test).' };
+  }
+  if (CLIENT_SET.has(normalized)) {
+    return { ok: false, error: 'Client accounts cannot sign in on the Freelancer Login page. Use Client Login instead.' };
+  }
+  if (!FREELANCER_SET.has(normalized)) {
+    return { ok: false, error: 'Unknown freelancer email. Allowed accounts: freelancer_1@brief.test to freelancer_3@brief.test.' };
+  }
+  currentUser = { role: 'freelancer', email: normalized };
+  notify();
+  return { ok: true, user: currentUser };
+}
+
+export function signOut() {
+  currentUser = null;
+  notify();
+}
+
 export function getState() {
   return state;
 }
@@ -520,6 +567,7 @@ export function runAnalysis(text) {
 
 export function clearAll() {
   state = createInitialState();
+  currentUser = null;
   notify();
 }
 

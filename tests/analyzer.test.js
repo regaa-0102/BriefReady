@@ -152,6 +152,21 @@ describe('BriefReady analysis engine', () => {
     assert.ok(!result.items.some((i) => i.category === 'features' && i.status === 'confirmed' && /login/i.test(i.exactPhrase)));
   });
 
+  it('splits "and no ..." mixed clauses while excluding compound negations like "no login and signup"', () => {
+    const mixed = analyzeRequest('Build a website with search and no login needed.');
+    assert.ok(mixed.items.some((i) => i.category === 'projectType' && i.status === 'confirmed' && /website/i.test(i.exactPhrase)));
+    assert.ok(mixed.items.some((i) => i.category === 'features' && i.status === 'confirmed' && /search/i.test(i.exactPhrase)));
+    assert.ok(mixed.items.some((i) => i.status === 'excluded' && /login/i.test(i.exactPhrase)));
+    assert.ok(!mixed.items.some((i) => i.status === 'confirmed' && /login/i.test(i.exactPhrase)));
+
+    const compound = analyzeRequest('no login and signup');
+    assert.equal(compound.items.filter((i) => i.status === 'confirmed').length, 0);
+    const excluded = compound.items.find((i) => i.status === 'excluded' && i.isExclusion);
+    assert.ok(excluded, 'compound negation should produce an excluded item');
+    assert.match(excluded.exactPhrase, /login/i);
+    assert.match(excluded.exactPhrase, /signup/i);
+  });
+
   it('flags all 9 required vague words', () => {
     const input = 'Make it modern, simple, attractive, quickly, ASAP, user-friendly, professional, high quality, and easy to use.';
     const result = analyzeRequest(input);

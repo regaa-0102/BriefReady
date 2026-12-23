@@ -90,7 +90,7 @@ function pushTrimmedSegment(target, fullText, rawStart, rawEnd) {
  */
 function splitClauses(sentence) {
   const clauses = [];
-  const separatorRegex = /;\s*|,\s+(?=(?:no|not|without|don'?t|do\s+not|exclude|skip|omit|avoid|but|however|although|except|we\s+might|maybe|possibly|perhaps)\b)|\s+\b(?:but|however|although|except)\b\s+/gi;
+  const separatorRegex = /;\s*|,\s*(?:and\s+|or\s+)?(?=(?:no|not|without|don'?t|do\s+not|exclude|excluding|skip|omit|avoid|but|however|although|except|we\s+might|maybe|possibly|perhaps)\b)|\s+(?:and|or|with)\s+(?=(?:no|not|without|don'?t|do\s+not|exclude|excluding|skip|omit|avoid)\b)|\s+(?=without\b)|\s+\b(?:but|however|although|except)\b\s+/gi;
 
   let cursor = 0;
   let match;

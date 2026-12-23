@@ -136,9 +136,29 @@ export const DEADLINE_PATTERNS = [
   /\b(?:within|in)\s+\d+\s+(?:days?|weeks?|months?|business\s+days?|working\s+days?)\b/gi,
 ];
 
+const BUDGET_NUM = '\\d[\\d,]*(?:\\.\\d{1,2})?';
+const BUDGET_SCALE = '(?:\\s*[kKmM]|\\s+(?:lakhs?|lacs?|crores?|cr))?';
+const BUDGET_AMOUNT = `${BUDGET_NUM}${BUDGET_SCALE}`;
+const BUDGET_CONTEXT = '(?:approved\\s+)?(?:budget|cost|price|pricing|fee|fees|spend|cap|limit|allocation|fixed\\s+price|quote)';
+const BUDGET_CONNECTOR = '(?:is|of|around|approx\\.?|approximately|about|:|-|–|=)';
+const BUDGET_PREFIX_CURRENCY = '(?:[$£€₹]\\s*|\\b(?:inr|rs\\.?|usd|eur|gbp|aud|cad)\\s*|\\b(?:rupees?|dollars?|euros?|pounds?)\\s+)';
+const BUDGET_SUFFIX_CURRENCY = '(?:usd|eur|gbp|inr|rs(?:\\.|\\b)|rupees?|dollars?|euros?|pounds?|aud|cad)';
+
+export const CURRENCY_MARKER_PATTERN = /(?:[$£€₹]|\b(?:usd|eur|gbp|inr|rs(?:\.|\b)|rupees?|dollars?|euros?|pounds?|aud|cad)\b)/i;
+
 export const BUDGET_PATTERNS = [
-  /(?:(?:budget|cost|price|fee|spend|cap|limit|allocation|max(?:imum)?|up\s+to|fixed\s+price)\s*(?:is|of|:|-|–)?\s*)?(?:[$£€₹]\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kK])?(?:\s*(?:[-–]|to)\s*[$£€₹]?\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kK])?)?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:usd|eur|gbp|inr|rs\.?|rupees|dollars|euros|pounds|aud|cad)\b(?:\s*(?:[-–]|to)\s*\d[\d,]*(?:\.\d{1,2})?\s*(?:usd|eur|gbp|inr|rs\.?|rupees|dollars|euros|pounds|aud|cad)?)?)/gi,
-  /\b(?:budget|cost|price|fee|spend|cap|limit|allocation|fixed\s+price|quote)\s*(?:is|of|around|approx\.?|approximately|about|:|-|–|=)?\s*(?:up\s+to\s+|max(?:imum)?\s+)?\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmM])?(?:\s*(?:[-–]|to)\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmM])?)?\b/gi,
+  new RegExp(
+    `(?:${BUDGET_CONTEXT}\\s*(?:${BUDGET_CONNECTOR}\\s*)?(?:up\\s+to\\s+|max(?:imum)?\\s+)?)?${BUDGET_PREFIX_CURRENCY}${BUDGET_AMOUNT}(?:\\s*(?:[-–]|to)\\s*(?:${BUDGET_PREFIX_CURRENCY})?${BUDGET_AMOUNT})?`,
+    'gi'
+  ),
+  new RegExp(
+    `(?:${BUDGET_CONTEXT}\\s*(?:${BUDGET_CONNECTOR}\\s*)?(?:up\\s+to\\s+|max(?:imum)?\\s+)?)?\\b${BUDGET_AMOUNT}\\s*${BUDGET_SUFFIX_CURRENCY}(?:\\s*(?:[-–]|to)\\s*${BUDGET_AMOUNT}\\s*${BUDGET_SUFFIX_CURRENCY})?`,
+    'gi'
+  ),
+  new RegExp(
+    `\\b${BUDGET_CONTEXT}\\s*(?:${BUDGET_CONNECTOR}\\s*)?(?:up\\s+to\\s+|max(?:imum)?\\s+)?${BUDGET_AMOUNT}(?:\\s*(?:[-–]|to)\\s*${BUDGET_AMOUNT})?\\b`,
+    'gi'
+  ),
   /\b(?:budget|pricing|cost|fee|quote)\s+(?:is\s+)?(?:fixed|approved|capped|flexible|tight|limited|low|small|tbd|to\s+be\s+(?:confirmed|decided|discussed)|open|not\s+set|unknown)\b/gi,
 ];
 

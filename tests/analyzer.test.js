@@ -190,14 +190,67 @@ describe('BriefReady analysis engine', () => {
     assert.equal(result.items[1].exactPhrase, 'Email john.doe@sub.college.edu for assets.');
   });
 
-  it('detects budgets without currency symbols without guessing a currency', () => {
+  it('marks budgets without a written currency as Unclear and asks whether they are in rupees', () => {
     for (const input of ['Budget is 5000.', 'budget: 10k']) {
       const result = analyzeRequest(input);
       const budgetItem = result.items.find((i) => i.category === 'budget');
       assert.ok(budgetItem, `should detect budget in "${input}"`);
-      assert.equal(budgetItem.status, 'confirmed');
-      assert.ok(!/[$£€₹]|\b(?:usd|eur|gbp|inr)\b/i.test(budgetItem.title), 'must not guess or insert a currency');
+      assert.equal(budgetItem.status, 'unclear');
+      assert.ok(!/[$£€₹]|\b(?:usd|eur|gbp|inr|rupees?)\b/i.test(budgetItem.title), 'must not guess or insert a currency');
+      assert.match(budgetItem.question, /rupees/i, 'must ask whether the budget is in rupees');
+      assert.equal(result.missingChecks.find((c) => c.id === 'budget').status, 'unclear');
+    }
+  });
+
+  it('supports Indian rupee budget formats and preserves exact written text without conversion', () => {
+    const confirmedCases = [
+      { input: 'Budget is ₹5,000.', expected: '₹5,000' },
+      { input: 'Approved budget is ₹1,50,000.', expected: '₹1,50,000' },
+      { input: 'Budget is Rs. 5000.', expected: 'Rs. 5000' },
+      { input: 'Budget is INR 5000.', expected: 'INR 5000' },
+      { input: 'Budget is 50k rupees.', expected: '50k rupees' },
+      { input: 'Budget is ₹1.5 lakh.', expected: '₹1.5 lakh' },
+      { input: 'Budget is 2 crore rupees.', expected: '2 crore rupees' },
+    ];
+
+    for (const { input, expected } of confirmedCases) {
+      const result = analyzeRequest(input);
+      const budgetItem = result.items.find((i) => i.category === 'budget');
+      assert.ok(budgetItem, `should detect budget in "${input}"`);
+      assert.equal(budgetItem.status, 'confirmed', `expected confirmed for "${input}"`);
+      assert.ok(budgetItem.title.includes(expected), `expected exact text "${expected}" in "${budgetItem.title}"`);
       assert.equal(result.missingChecks.find((c) => c.id === 'budget').status, 'confirmed');
+    }
+
+    for (const { input, expected } of [
+      { input: 'Budget is 1.5 lakh.', expected: '1.5 lakh' },
+      { input: 'Budget is 2 crore.', expected: '2 crore' },
+    ]) {
+      const result = analyzeRequest(input);
+      const budgetItem = result.items.find((i) => i.category === 'budget');
+      assert.ok(budgetItem, `should detect budget in "${input}"`);
+      assert.equal(budgetItem.status, 'unclear', `no currency written in "${input}" must be Unclear`);
+      assert.ok(budgetItem.title.includes(expected), `expected exact text "${expected}" in "${budgetItem.title}"`);
+      assert.match(budgetItem.question, /rupees/i);
+    }
+
+    // Outside budget context, "1.5 lakh" and "2 crore" must not be treated as budgets
+    const nonBudget = analyzeRequest('The app must support up to 1.5 lakh users and 2 crore records.');
+    assert.equal(nonBudget.items.filter((i) => i.category === 'budget').length, 0);
+  });
+
+  it('keeps support for $, £, and € without converting currencies', () => {
+    for (const { input, symbol } of [
+      { input: 'Approved budget is $8,500.', symbol: '$8,500' },
+      { input: 'Budget is £2,000.', symbol: '£2,000' },
+      { input: 'Budget is €3,500.', symbol: '€3,500' },
+    ]) {
+      const result = analyzeRequest(input);
+      const budgetItem = result.items.find((i) => i.category === 'budget');
+      assert.ok(budgetItem, `should detect ${symbol}`);
+      assert.equal(budgetItem.status, 'confirmed');
+      assert.ok(budgetItem.title.includes(symbol), `must keep "${symbol}" exact`);
+      assert.ok(!/₹|rupees|inr/i.test(budgetItem.title), 'must not convert currency');
     }
   });
 

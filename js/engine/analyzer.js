@@ -4,6 +4,7 @@ import {
   CATEGORY_MAP,
   CATEGORY_PRIORITY,
   CONSTRAINT_PATTERNS,
+  CURRENCY_MARKER_PATTERN,
   DEADLINE_PATTERNS,
   DELIVERABLE_PATTERNS,
   FEATURE_PATTERNS,
@@ -66,10 +67,11 @@ function splitSentences(text) {
       if (ch === '.' && isDotInsideUrlDomainOrEmail(text, i)) {
         continue;
       }
-      // Skip common abbreviations like "e.g." or "Mr."
+      // Skip common abbreviations like "e.g." or "Mr.", and "Rs." before a number
       if (ch === '.') {
         const before = text.slice(Math.max(0, i - 8), i + 1);
         if (ABBREVIATIONS.test(before)) continue;
+        if (/\brs\.$/i.test(before) && /^\s*\d/.test(text.slice(i + 1))) continue;
       }
       // Skip consecutive punctuation
       while (i + 1 < text.length && (text[i + 1] === '.' || text[i + 1] === '!' || text[i + 1] === '?')) {
@@ -454,7 +456,19 @@ export function analyzeRequest(rawText) {
       for (const m of budgetMatches) {
         matchedInClause = true;
         const vagueBudget = /\b(?:tbd|to\s+be\s+(?:confirmed|decided|discussed)|open|not\s+set|unknown|flexible|tight|limited|low|small)\b/i.test(m.value);
-        const status = isUncertain || vagueBudget ? 'unclear' : 'confirmed';
+        const hasNumericAmount = /\d/.test(m.value);
+        const missingCurrency = hasNumericAmount && !CURRENCY_MARKER_PATTERN.test(m.value);
+        const status = isUncertain || vagueBudget || missingCurrency ? 'unclear' : 'confirmed';
+        const reason = status === 'unclear'
+          ? (vagueBudget
+            ? 'Budget is mentioned but no specific approved amount is confirmed.'
+            : isUncertain
+              ? uncertaintyReason
+              : 'Budget amount was stated without a currency.')
+          : 'Explicit budget figure stated in the request.';
+        const question = missingCurrency && !isUncertain
+          ? `Please confirm whether "${m.value}" is in rupees (INR) or another currency.`
+          : '';
         addItem({
           category: 'budget',
           title: m.value,
@@ -462,9 +476,8 @@ export function analyzeRequest(rawText) {
           exactPhrase: m.value,
           start: m.start,
           end: m.end,
-          reason: status === 'unclear'
-            ? (vagueBudget ? 'Budget is mentioned but no specific approved amount is confirmed.' : uncertaintyReason)
-            : 'Explicit budget figure stated in the request.',
+          reason,
+          question,
         });
       }
 

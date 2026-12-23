@@ -28,7 +28,7 @@ export const EXAMPLE_REQUESTS = [
     text:
       'Build a responsive web application for university students with login, course catalog, and search filters. ' +
       'Deliverables include Figma wireframes, source code, and 5 pages built with React and PostgreSQL. ' +
-      'Target deadline is by 15 March 2027. Approved budget is $8,500. ' +
+      'Target deadline is by 15 March 2027. Approved budget is ₹1,50,000. ' +
       'The client will provide the content and manage hosting on Vercel. ' +
       'We will handle design, development, and 2 rounds of revisions. ' +
       'Acceptance criteria: tested on Chrome and mobile Safari with zero console errors.',

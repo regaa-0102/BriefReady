@@ -190,6 +190,17 @@ describe('BriefReady analysis engine', () => {
     assert.equal(result.items[1].exactPhrase, 'Email john.doe@sub.college.edu for assets.');
   });
 
+  it('detects budgets without currency symbols without guessing a currency', () => {
+    for (const input of ['Budget is 5000.', 'budget: 10k']) {
+      const result = analyzeRequest(input);
+      const budgetItem = result.items.find((i) => i.category === 'budget');
+      assert.ok(budgetItem, `should detect budget in "${input}"`);
+      assert.equal(budgetItem.status, 'confirmed');
+      assert.ok(!/[$£€₹]|\b(?:usd|eur|gbp|inr)\b/i.test(budgetItem.title), 'must not guess or insert a currency');
+      assert.equal(result.missingChecks.find((c) => c.id === 'budget').status, 'confirmed');
+    }
+  });
+
   it('flags all 9 required vague words', () => {
     const input = 'Make it modern, simple, attractive, quickly, ASAP, user-friendly, professional, high quality, and easy to use.';
     const result = analyzeRequest(input);

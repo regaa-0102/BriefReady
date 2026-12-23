@@ -138,6 +138,7 @@ export const DEADLINE_PATTERNS = [
 
 export const BUDGET_PATTERNS = [
   /(?:(?:budget|cost|price|fee|spend|cap|limit|allocation|max(?:imum)?|up\s+to|fixed\s+price)\s*(?:is|of|:|-|–)?\s*)?(?:[$£€₹]\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kK])?(?:\s*(?:[-–]|to)\s*[$£€₹]?\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kK])?)?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:usd|eur|gbp|inr|rs\.?|rupees|dollars|euros|pounds|aud|cad)\b(?:\s*(?:[-–]|to)\s*\d[\d,]*(?:\.\d{1,2})?\s*(?:usd|eur|gbp|inr|rs\.?|rupees|dollars|euros|pounds|aud|cad)?)?)/gi,
+  /\b(?:budget|cost|price|fee|spend|cap|limit|allocation|fixed\s+price|quote)\s*(?:is|of|around|approx\.?|approximately|about|:|-|–|=)?\s*(?:up\s+to\s+|max(?:imum)?\s+)?\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmM])?(?:\s*(?:[-–]|to)\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*[kKmM])?)?\b/gi,
   /\b(?:budget|pricing|cost|fee|quote)\s+(?:is\s+)?(?:fixed|approved|capped|flexible|tight|limited|low|small|tbd|to\s+be\s+(?:confirmed|decided|discussed)|open|not\s+set|unknown)\b/gi,
 ];
 

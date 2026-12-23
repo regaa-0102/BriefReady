@@ -7,6 +7,7 @@ import {
   getActiveRequest,
   getEditDraft,
   getState,
+  sendQuestionToClient,
   sendQuestionsToClient,
   setEditDraft,
   setShowAllQuestions,
@@ -85,15 +86,17 @@ export function renderQuestions() {
                 {
                   type: 'button',
                   class: 'btn btn-primary btn-sm',
-                  disabled: state.questions.length === 0,
+                  disabled: state.questions.length === 0 || state.questions.every((q) => q.sentToClient),
                   'data-focus-id': 'send-questions-to-client',
                   onClick: () => {
                     sendQuestionsToClient(activeReq.id);
-                    showToast(`Questions shared with ${activeReq.clientEmail} (demo simulation, no real email sent).`, 'success');
+                    showToast(`All questions sent to ${activeReq.clientEmail} (demo simulation, no real email sent).`, 'success');
                   },
                 },
                 icon('arrowRight', 14),
-                activeReq.sentQuestionsToClient ? 'Questions Sent (Update Client)' : 'Send Questions to Client'
+                state.questions.length > 0 && state.questions.every((q) => q.sentToClient)
+                  ? 'All Sent'
+                  : 'Send all'
               )
             : null,
           h(
@@ -154,7 +157,7 @@ export function renderQuestions() {
       ? state.questions
       : state.questions.slice(0, 5);
     for (const q of visibleQuestions) {
-      listCard.appendChild(renderQuestionCard(q));
+      listCard.appendChild(renderQuestionCard(q, activeReq));
     }
     if (state.questions.length > 5) {
       const remaining = state.questions.length - 5;
@@ -187,7 +190,13 @@ export function renderQuestions() {
   return wrapper;
 }
 
-function renderQuestionCard(q) {
+function questionDeliveryBadge(q) {
+  if (q.reply) return h('span', { class: 'badge badge-confirmed', text: 'Answered' });
+  if (q.sentToClient) return h('span', { class: 'badge badge-unclear', text: 'Sent' });
+  return h('span', { class: 'badge badge-neutral', text: 'Not sent' });
+}
+
+function renderQuestionCard(q, activeReq) {
   const card = h('article', { class: 'item-card' });
 
   const renderView = () => {
@@ -202,11 +211,29 @@ function renderQuestionCard(q) {
           { class: 'btn-group' },
           priorityBadge(q.priority),
           h('span', { class: 'badge badge-neutral', text: q.sourceType }),
+          activeReq ? questionDeliveryBadge(q) : null,
           q.sourceOutdated ? h('span', { class: 'badge badge-confirmed', text: 'Source resolved' }) : null
         ),
         h(
           'div',
           { class: 'btn-group' },
+          activeReq && !q.sentToClient
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn-primary btn-sm',
+                  'data-focus-id': `q-send-${q.id}`,
+                  'data-focus-fallback': `q-edit-${q.id}`,
+                  onClick: () => {
+                    sendQuestionToClient(q.id, activeReq.id);
+                    showToast(`Sent question to ${activeReq.clientEmail}.`, 'success');
+                  },
+                },
+                icon('arrowRight', 14),
+                'Send to client'
+              )
+            : null,
           h(
             'button',
             {

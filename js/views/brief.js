@@ -1,13 +1,71 @@
 import {
   BRIEF_SECTIONS,
   formatBriefAsText,
+  getActiveRequest,
   getState,
   resetBriefSection,
+  sendBriefForConfirmation,
   updateBriefSection,
 } from '../state/store.js';
 import { navigate } from '../router.js';
-import { h, icon, renderEmptyState } from '../utils/dom.js';
+import { h, icon, renderEmptyState, showToast } from '../utils/dom.js';
 import { copyText, downloadTxt, printDocument } from '../utils/export.js';
+
+function renderConfirmationBanner(bc) {
+  if (!bc || bc.status === 'not_sent') {
+    return h(
+      'div',
+      { class: 'notice no-print' },
+      icon('alert', 16),
+      h('div', { class: 'notice-content', text: 'Brief confirmation status: Not sent to client yet.' })
+    );
+  }
+  if (bc.status === 'pending') {
+    return h(
+      'div',
+      { class: 'notice no-print' },
+      icon('alert', 16),
+      h('div', { class: 'notice-content', text: `Sent for client confirmation (${bc.sentAt}). Awaiting client response.` })
+    );
+  }
+  if (bc.status === 'confirmed') {
+    return h(
+      'div',
+      { class: 'notice no-print', style: 'background:var(--status-confirmed-bg);border-color:var(--status-confirmed-border);color:var(--status-confirmed-text);' },
+      icon('check', 16),
+      h(
+        'div',
+        { class: 'notice-content' },
+        h('strong', { text: `Confirmed by client (${bc.respondedBy || 'client'} at ${bc.respondedAt}).` }),
+        bc.clientComment ? ` Comment: "${bc.clientComment}"` : ''
+      )
+    );
+  }
+  if (bc.status === 'changes_requested') {
+    return h(
+      'div',
+      { class: 'notice notice-warning no-print' },
+      icon('alert', 16),
+      h(
+        'div',
+        { class: 'notice-content' },
+        h('strong', { text: `Changes requested by client (${bc.respondedBy || 'client'}): ` }),
+        `"${bc.clientComment}"`
+      )
+    );
+  }
+  return h(
+    'div',
+    { class: 'notice notice-warning no-print' },
+    icon('alert', 16),
+    h(
+      'div',
+      { class: 'notice-content' },
+      h('strong', { text: 'Needs confirmation again: ' }),
+      'The brief changed after the client confirmed it. Send the updated brief for confirmation again.'
+    )
+  );
+}
 
 export function renderBrief() {
   const state = getState();
@@ -37,11 +95,21 @@ export function renderBrief() {
     )
   );
 
+  const activeReq = getActiveRequest();
+  const confirmationHost = h('div', { class: 'no-print' });
+  const refreshConfirmationBanner = () => {
+    while (confirmationHost.firstChild) confirmationHost.removeChild(confirmationHost.firstChild);
+    if (activeReq) {
+      confirmationHost.appendChild(renderConfirmationBanner(activeReq.briefConfirmation));
+    }
+  };
+  refreshConfirmationBanner();
+
   // Action toolbar
   wrapper.appendChild(
     h(
       'section',
-      { class: 'card no-print' },
+      { class: 'card no-print stack-sm' },
       h(
         'div',
         { class: 'meta-row' },
@@ -57,6 +125,24 @@ export function renderBrief() {
         h(
           'div',
           { class: 'btn-group' },
+          activeReq
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn-primary btn-sm',
+                  'data-focus-id': 'send-brief-confirmation',
+                  onClick: () => {
+                    sendBriefForConfirmation(activeReq.id);
+                    showToast(`Brief sent to ${activeReq.clientEmail} for confirmation.`, 'success');
+                  },
+                },
+                icon('arrowRight', 14),
+                activeReq.briefConfirmation?.status === 'pending'
+                  ? 'Re-send for Confirmation'
+                  : 'Send Brief for Confirmation'
+              )
+            : null,
           h(
             'button',
             {
@@ -88,7 +174,8 @@ export function renderBrief() {
             'Print / Save PDF'
           )
         )
-      )
+      ),
+      confirmationHost
     )
   );
 
@@ -109,9 +196,12 @@ export function renderBrief() {
     });
 
     area.addEventListener('input', () => {
-      updateBriefSection(section.id, area.value);
+      const invalidated = updateBriefSection(section.id, area.value);
       printVal.textContent = area.value || 'To be confirmed';
       editedBadge.hidden = false;
+      if (invalidated) {
+        refreshConfirmationBanner();
+      }
     });
 
     const editedBadge = h('span', {

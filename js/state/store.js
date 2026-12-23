@@ -359,6 +359,7 @@ function syncQuestionsFromAnalysis(ws = state) {
     if (fresh) {
       kept.push({
         ...q,
+        sentToClient: Boolean(q.sentToClient),
         sourceOutdated: false,
         text: q.userEdited ? q.text : fresh.text,
         priority: q.userEdited ? q.priority : fresh.priority,
@@ -366,10 +367,10 @@ function syncQuestionsFromAnalysis(ws = state) {
         evidence: fresh.evidence,
         sourceType: fresh.sourceType,
       });
-    } else if (q.reply) {
-      kept.push({ ...q, sourceOutdated: false });
+    } else if (q.reply || q.sentToClient) {
+      kept.push({ ...q, sentToClient: Boolean(q.sentToClient), sourceOutdated: false });
     } else if (q.userEdited) {
-      kept.push({ ...q, sourceOutdated: true });
+      kept.push({ ...q, sentToClient: Boolean(q.sentToClient), sourceOutdated: true });
     }
   }
 
@@ -389,6 +390,7 @@ function syncQuestionsFromAnalysis(ws = state) {
       text: g.text,
       reason: g.reason,
       evidence: g.evidence,
+      sentToClient: false,
       userEdited: false,
       isCustom: false,
       sourceOutdated: false,
@@ -456,6 +458,38 @@ function populateWorkspaceFromAnalysis(ws, text) {
   return result;
 }
 
+function createInitialBriefConfirmation() {
+  return {
+    status: 'not_sent',
+    sentAt: null,
+    sentBy: null,
+    sentSnapshot: null,
+    respondedAt: null,
+    respondedBy: null,
+    clientComment: '',
+  };
+}
+
+function getBriefContentSnapshot(ws = state) {
+  return JSON.stringify(
+    BRIEF_SECTIONS.map((s) => [s.id, String(ws.briefSections[s.id]?.value || 'To be confirmed').trim()])
+  );
+}
+
+function invalidateBriefConfirmationIfNeeded(ws = state) {
+  const req = demoRequests.find((r) => r.workspace === ws);
+  if (!req || !req.briefConfirmation) return false;
+  if (req.briefConfirmation.status === 'confirmed') {
+    const currentSnap = getBriefContentSnapshot(ws);
+    if (currentSnap !== req.briefConfirmation.sentSnapshot) {
+      req.briefConfirmation.status = 'needs_reconfirmation';
+      logActivity('Brief changed after client confirmation — marked as needing confirmation again.', ws);
+      return true;
+    }
+  }
+  return false;
+}
+
 function createDemoSeedRequests() {
   return DEMO_SEED_SPECS.map((spec) => {
     const ws = createInitialState();
@@ -469,6 +503,7 @@ function createDemoSeedRequests() {
       createdAt: 'Demo data',
       sentQuestionsToClient: false,
       sentUpdatesToClient: [],
+      briefConfirmation: createInitialBriefConfirmation(),
       workspace: ws,
     };
   });
@@ -503,8 +538,15 @@ export function signInClient(email) {
   currentUser = { role: 'client', email: normalized };
   const own = demoRequests.filter((r) => r.clientEmail === normalized);
   if (own.length > 0) {
-    activeRequestId = own[0].id;
-    state = own[0].workspace;
+    const prioritized = own.find(
+      (r) =>
+        r.workspace.questions.some((q) => q.sentToClient && !q.reply) ||
+        r.briefConfirmation?.status === 'pending' ||
+        r.briefConfirmation?.status === 'needs_reconfirmation' ||
+        Boolean(r.freelancerEmail)
+    ) || own[0];
+    activeRequestId = prioritized.id;
+    state = prioritized.workspace;
   } else {
     activeRequestId = null;
     state = createInitialState();
@@ -601,6 +643,7 @@ export function submitClientRequest({ title = '', text }) {
     createdAt: nowLabel(),
     sentQuestionsToClient: false,
     sentUpdatesToClient: [],
+    briefConfirmation: createInitialBriefConfirmation(),
     workspace: ws,
   };
   reqSeq += 1;
@@ -629,15 +672,91 @@ export function acceptPoolRequest(requestId) {
   return { ok: true, request: req };
 }
 
+export function sendQuestionToClient(questionId, requestId = activeRequestId) {
+  if (currentUser?.role !== 'freelancer') return false;
+  const req = demoRequests.find((r) => r.id === requestId && r.freelancerEmail === currentUser.email);
+  if (!req) return false;
+  const q = req.workspace.questions.find((item) => item.id === questionId);
+  if (!q) return false;
+  q.sentToClient = true;
+  req.sentQuestionsToClient = true;
+  userDirty = true;
+  logActivity(`Sent question "${q.text}" to ${req.clientEmail}.`, req.workspace);
+  notify();
+  return true;
+}
+
 export function sendQuestionsToClient(requestId = activeRequestId) {
   if (currentUser?.role !== 'freelancer') return false;
   const req = demoRequests.find((r) => r.id === requestId && r.freelancerEmail === currentUser.email);
   if (!req) return false;
+  let count = 0;
+  for (const q of req.workspace.questions) {
+    if (!q.sentToClient) count += 1;
+    q.sentToClient = true;
+  }
   req.sentQuestionsToClient = true;
   userDirty = true;
-  logActivity(`Sent ${req.workspace.questions.length} question(s) to ${req.clientEmail}.`, req.workspace);
+  logActivity(`Sent ${count || req.workspace.questions.length} question(s) to ${req.clientEmail}.`, req.workspace);
   notify();
   return true;
+}
+
+export function getSentQuestionsForRequest(req) {
+  if (!req || !req.workspace) return [];
+  return req.workspace.questions.filter((q) => q.sentToClient);
+}
+
+export function getUnreadQuestionsCountForRequest(req) {
+  return getSentQuestionsForRequest(req).filter((q) => !q.reply).length;
+}
+
+export function sendBriefForConfirmation(requestId = activeRequestId) {
+  if (currentUser?.role !== 'freelancer') return false;
+  const req = demoRequests.find((r) => r.id === requestId && r.freelancerEmail === currentUser.email);
+  if (!req) return false;
+  req.briefConfirmation = {
+    status: 'pending',
+    sentAt: nowLabel(),
+    sentBy: currentUser.email,
+    sentSnapshot: getBriefContentSnapshot(req.workspace),
+    respondedAt: null,
+    respondedBy: null,
+    clientComment: '',
+  };
+  userDirty = true;
+  logActivity(`Sent project brief to ${req.clientEmail} for confirmation.`, req.workspace);
+  notify();
+  return true;
+}
+
+export function respondToBriefConfirmation(requestId = activeRequestId, { decision, comment = '' } = {}) {
+  if (currentUser?.role !== 'client') return { ok: false, error: 'Only the client can confirm or request changes.' };
+  const req = demoRequests.find((r) => r.id === requestId && r.clientEmail === currentUser.email);
+  if (!req) return { ok: false, error: 'Project request not found for your account.' };
+  const cleanComment = String(comment || '').trim();
+  if (decision === 'request_changes' && !cleanComment) {
+    return { ok: false, error: 'Please add a comment explaining the requested changes.' };
+  }
+  if (decision !== 'confirm' && decision !== 'request_changes') {
+    return { ok: false, error: 'Invalid brief confirmation decision.' };
+  }
+  req.briefConfirmation = {
+    ...req.briefConfirmation,
+    status: decision === 'confirm' ? 'confirmed' : 'changes_requested',
+    respondedAt: nowLabel(),
+    respondedBy: currentUser.email,
+    clientComment: cleanComment,
+  };
+  userDirty = true;
+  logActivity(
+    decision === 'confirm'
+      ? `Client (${currentUser.email}) confirmed the project brief.`
+      : `Client (${currentUser.email}) requested brief changes: "${cleanComment}".`,
+    req.workspace
+  );
+  notify();
+  return { ok: true, briefConfirmation: req.briefConfirmation };
 }
 
 export function sendUpdateToClient(requestId = activeRequestId) {
@@ -796,6 +915,7 @@ export function updateItemStatus(itemId, newStatus) {
   recomputeMissingChecks();
   recomputeContradictions();
   syncBriefFromItems();
+  invalidateBriefConfirmationIfNeeded();
   syncChecklistFromItems();
   syncQuestionsFromAnalysis();
   syncProgressUpdate();
@@ -827,6 +947,7 @@ export function updateItemDetails(itemId, { title, category, reason }) {
   recomputeMissingChecks();
   recomputeContradictions();
   syncBriefFromItems();
+  invalidateBriefConfirmationIfNeeded();
   syncChecklistFromItems();
   syncQuestionsFromAnalysis();
   syncProgressUpdate();
@@ -844,6 +965,7 @@ export function updateBriefSection(sectionId, value) {
   sec.userEdited = true;
   state.hasUserEdits = true;
   userDirty = true;
+  return invalidateBriefConfirmationIfNeeded();
 }
 
 export function resetBriefSection(sectionId) {
@@ -852,6 +974,7 @@ export function resetBriefSection(sectionId) {
   if (!sec) return;
   sec.value = sec.autoValue;
   sec.userEdited = false;
+  invalidateBriefConfirmationIfNeeded();
   logActivity(`Reset brief section "${BRIEF_SECTIONS.find((s) => s.id === sectionId)?.label || sectionId}" from Analysis.`);
   notify();
 }
@@ -955,6 +1078,7 @@ export function addQuestion({ text, priority = 'Medium', reason = '' }) {
     text: cleanText,
     reason: String(reason || '').trim() || 'Added manually.',
     evidence: '',
+    sentToClient: false,
     userEdited: true,
     isCustom: true,
     sourceOutdated: false,
@@ -996,6 +1120,7 @@ export function deleteQuestion(questionId) {
 export function applyQuestionReply(questionId, replyText) {
   const q = state.questions.find((item) => item.id === questionId);
   if (!q) return null;
+  if (currentUser?.role === 'client' && !q.sentToClient) return null;
 
   const evalResult = evaluateClientReply(q, replyText, state.items);
   if (!evalResult) return null;
@@ -1050,6 +1175,7 @@ export function applyQuestionReply(questionId, replyText) {
   recomputeMissingChecks();
   recomputeContradictions();
   syncBriefFromItems();
+  invalidateBriefConfirmationIfNeeded();
   syncChecklistFromItems();
   syncQuestionsFromAnalysis();
   syncProgressUpdate();
@@ -1079,6 +1205,7 @@ export function undoQuestionReply(questionId) {
   recomputeMissingChecks();
   recomputeContradictions();
   syncBriefFromItems();
+  invalidateBriefConfirmationIfNeeded();
   syncChecklistFromItems();
   syncQuestionsFromAnalysis();
   syncProgressUpdate();

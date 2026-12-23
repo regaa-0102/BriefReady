@@ -12,11 +12,16 @@ import {
   getActiveRequest,
   getCurrentUser,
   getPoolRequests,
+  getSentQuestionsForRequest,
   getState,
+  getUnreadQuestionsCountForRequest,
   getVisibleRequestsForUser,
   hasUnsavedWork,
+  respondToBriefConfirmation,
   runAnalysis,
   selectRequest,
+  sendBriefForConfirmation,
+  sendQuestionToClient,
   sendQuestionsToClient,
   sendUpdateToClient,
   signInClient,
@@ -236,5 +241,85 @@ describe('BriefReady Demo Mode authentication & role restrictions', () => {
     signInFreelancer('freelancer_1@brief.test');
     selectRequest(first.id);
     assert.ok(getState().questions.some((itemQ) => itemQ.id === q.id && itemQ.reply?.text === '5'));
+  });
+
+  it('completes full round trip: request, accept, send question, reply, confirm, and invalidation on edit', () => {
+    // 1. Client submits request
+    signInClient('client_6@brief.test');
+    const req = submitClientRequest({
+      title: 'Local Kirana Website',
+      text: 'Build a shop website. Budget is ₹25,000.',
+    });
+    assert.ok(req);
+    assert.equal(req.freelancerEmail, null);
+
+    // 2. Freelancer signs in and accepts request from pool
+    signOut();
+    signInFreelancer('freelancer_2@brief.test');
+    const acc = acceptPoolRequest(req.id);
+    assert.equal(acc.ok, true);
+
+    // Initially all questions are Not sent
+    assert.ok(getState().questions.every((q) => !q.sentToClient));
+
+    // Send one question (Pages) individually; rest remain Not sent
+    const pagesQ = getState().questions.find((q) => q.sourceKey === 'missing:pages');
+    assert.ok(pagesQ);
+    assert.equal(sendQuestionToClient(pagesQ.id, req.id), true);
+    assert.equal(getSentQuestionsForRequest(req).length, 1);
+
+    // Send brief for confirmation and send progress update
+    assert.equal(sendBriefForConfirmation(req.id), true);
+    assert.equal(req.briefConfirmation.status, 'pending');
+    assert.equal(sendUpdateToClient(req.id), true);
+
+    // 3. Sign out and sign back in as client_6 -> sees unread question, brief confirmation, and progress update
+    signOut();
+    signInClient('client_6@brief.test');
+    const clientReq = getActiveRequest();
+    assert.equal(clientReq.id, req.id);
+    assert.equal(getSentQuestionsForRequest(clientReq).length, 1);
+    assert.equal(getUnreadQuestionsCountForRequest(clientReq), 1);
+    assert.equal(clientReq.sentUpdatesToClient.length, 1);
+    assert.equal(clientReq.briefConfirmation.status, 'pending');
+
+    // Client replies "5" to pages question
+    const replyRes = applyQuestionReply(pagesQ.id, '5');
+    assert.equal(replyRes.outcomeStatus, 'confirmed');
+    assert.equal(getUnreadQuestionsCountForRequest(clientReq), 0);
+    assert.match(getState().briefSections.deliverables.value, /5 pages/i);
+
+    // Request changes without comment fails, with comment succeeds
+    const badChange = respondToBriefConfirmation(req.id, { decision: 'request_changes', comment: '  ' });
+    assert.equal(badChange.ok, false);
+    const reqChanges = respondToBriefConfirmation(req.id, { decision: 'request_changes', comment: 'Add contact page' });
+    assert.equal(reqChanges.ok, true);
+    assert.equal(clientReq.briefConfirmation.status, 'changes_requested');
+
+    // Freelancer signs back in -> sees Answered question & client's brief comment, re-sends brief
+    signOut();
+    signInFreelancer('freelancer_2@brief.test');
+    assert.equal(getActiveRequest().id, req.id);
+    assert.equal(getState().questions.find((q) => q.id === pagesQ.id).reply.text, '5');
+    assert.equal(getActiveRequest().briefConfirmation.clientComment, 'Add contact page');
+    assert.equal(sendBriefForConfirmation(req.id), true);
+
+    // Client confirms the brief
+    signOut();
+    signInClient('client_6@brief.test');
+    const conf = respondToBriefConfirmation(req.id, { decision: 'confirm', comment: 'Approved' });
+    assert.equal(conf.ok, true);
+    assert.equal(getActiveRequest().briefConfirmation.status, 'confirmed');
+
+    // Freelancer edits brief after confirmation -> marked as needing confirmation again
+    signOut();
+    signInFreelancer('freelancer_2@brief.test');
+    const invalidated = updateBriefSection('deliverables', '- 5 pages\n- Contact page');
+    assert.equal(invalidated, true);
+    assert.equal(getActiveRequest().briefConfirmation.status, 'needs_reconfirmation');
+
+    // Send all remaining questions
+    assert.equal(sendQuestionsToClient(req.id), true);
+    assert.ok(getState().questions.every((q) => q.sentToClient));
   });
 });

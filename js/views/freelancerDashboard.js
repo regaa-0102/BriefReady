@@ -6,6 +6,7 @@ import {
   getCounts,
   getCurrentUser,
   getPoolRequests,
+  getSentQuestionsForRequest,
   getVisibleRequestsForUser,
   selectRequest,
   signOut,
@@ -153,6 +154,18 @@ export function renderFreelancerDashboard() {
     for (const req of accepted) {
       const clarity = getClarityScore(req.workspace);
       const isSelected = activeReq?.id === req.id;
+      const sentCount = getSentQuestionsForRequest(req).length;
+      const answeredCount = getSentQuestionsForRequest(req).filter((q) => Boolean(q.reply)).length;
+      const bc = req.briefConfirmation;
+      const briefBadge = !bc || bc.status === 'not_sent'
+        ? null
+        : bc.status === 'confirmed'
+          ? h('span', { class: 'badge badge-confirmed', text: 'Brief confirmed' })
+          : bc.status === 'changes_requested'
+            ? h('span', { class: 'badge badge-missing', text: 'Brief changes requested' })
+            : bc.status === 'needs_reconfirmation'
+              ? h('span', { class: 'badge badge-unclear', text: 'Brief needs re-confirmation' })
+              : h('span', { class: 'badge badge-unclear', text: 'Brief awaiting confirmation' });
       mineCard.appendChild(
         h(
           'article',
@@ -166,11 +179,15 @@ export function renderFreelancerDashboard() {
               h('span', { class: 'badge badge-confirmed', text: `Client: ${req.clientEmail}` }),
               req.isDemo ? h('span', { class: 'badge badge-neutral', text: 'Demo data' }) : null,
               h('span', { class: 'badge badge-neutral', text: `Clarity: ${clarity.settled}/${clarity.total}` }),
-              req.sentQuestionsToClient ? h('span', { class: 'badge badge-confirmed', text: 'Questions sent' }) : null
+              sentCount > 0 ? h('span', { class: 'badge badge-neutral', text: `Questions: ${answeredCount}/${sentCount} answered` }) : null,
+              briefBadge
             ),
             isSelected ? h('span', { class: 'badge badge-confirmed', text: 'Active workspace' }) : null
           ),
           h('h3', { class: 'item-card-title', text: req.title }),
+          bc?.status === 'changes_requested' && bc.clientComment
+            ? h('p', { class: 'item-card-body' }, h('strong', { text: 'Client brief comment: ' }), `"${bc.clientComment}"`)
+            : null,
           h('blockquote', { class: 'evidence-quote', text: req.workspace.rawText }),
           h(
             'div',

@@ -20,6 +20,31 @@ import {
 
 const ABBREVIATIONS = /(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|jr|sr|approx|inc|ltd)\./i;
 
+function isDotInsideUrlDomainOrEmail(text, dotIndex) {
+  let tokenStart = dotIndex;
+  while (tokenStart > 0 && !/[\s"'()[\]<>]/.test(text[tokenStart - 1])) {
+    tokenStart -= 1;
+  }
+  let tokenEnd = dotIndex + 1;
+  while (tokenEnd < text.length && !/[\s"'()[\]<>]/.test(text[tokenEnd])) {
+    tokenEnd += 1;
+  }
+  if (dotIndex + 1 >= tokenEnd || /[.,!?;:]/.test(text[dotIndex + 1])) {
+    return false;
+  }
+  const core = text.slice(tokenStart, tokenEnd).replace(/[.,!?;:]+$/, '');
+  if (/^(?:https?:\/\/|ftp:\/\/|www\.)/i.test(core)) {
+    return true;
+  }
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(core)) {
+    return true;
+  }
+  return (
+    /^(?:[a-z0-9-]+\.)+[a-z]{2,10}(?::\d+)?(?:[\/?#][^\s]*)?$/i.test(core) &&
+    /\.[a-z]{2,10}(?::\d+)?(?:[\/?#]|$)/.test(core)
+  );
+}
+
 /**
  * Split text into sentences while retaining exact start/end indices in rawText.
  */
@@ -35,6 +60,10 @@ function splitSentences(text) {
     if (isEndPunct) {
       // Skip decimals like 2.5 or 1,000.00
       if (ch === '.' && i > 0 && i + 1 < text.length && /\d/.test(text[i - 1]) && /\d/.test(text[i + 1])) {
+        continue;
+      }
+      // Skip periods inside URLs, domains, or emails
+      if (ch === '.' && isDotInsideUrlDomainOrEmail(text, i)) {
         continue;
       }
       // Skip common abbreviations like "e.g." or "Mr."

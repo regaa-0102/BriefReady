@@ -181,6 +181,15 @@ describe('BriefReady analysis engine', () => {
     assert.ok(excludedWireframes, 'negated deliverable must be excluded');
   });
 
+  it('does not split sentences at periods inside URLs, domains, or emails', () => {
+    const input = 'Reference https://example.com/about and acme.co.uk. Email john.doe@sub.college.edu for assets.';
+    const result = analyzeRequest(input);
+
+    assert.equal(result.items.length, 2, 'should produce exactly 2 sentences without splitting on URL, domain, or email dots');
+    assert.equal(result.items[0].exactPhrase, 'Reference https://example.com/about and acme.co.uk.');
+    assert.equal(result.items[1].exactPhrase, 'Email john.doe@sub.college.edu for assets.');
+  });
+
   it('flags all 9 required vague words', () => {
     const input = 'Make it modern, simple, attractive, quickly, ASAP, user-friendly, professional, high quality, and easy to use.';
     const result = analyzeRequest(input);

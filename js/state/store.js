@@ -828,8 +828,54 @@ export function formatQuestionsAsText() {
   const lines = ['Client Clarification Questions', ''];
   state.questions.forEach((q, idx) => {
     lines.push(`${idx + 1}. [${q.priority}] ${q.text}`);
+    if (q.reply) {
+      lines.push(`   Client reply (${q.reply.outcomeStatus}): "${q.reply.text}"`);
+    }
   });
   return lines.join('\n');
+}
+
+export function formatFullReportAsText() {
+  const clarity = getClarityScore();
+  const sections = [
+    'BriefReady – Full Project Review Report',
+    'Clarity Before Commitment.',
+    `Generated: ${new Date().toLocaleDateString()}`,
+    'Note: Data is kept in browser memory only and is cleared on refresh.',
+    '',
+    'ORIGINAL REQUEST',
+    state.rawText || '(None)',
+    '',
+    'CLARITY SCORE',
+    `${clarity.settled} of ${clarity.total} important decisions settled (${clarity.pct}%)`,
+  ];
+
+  if (state.contradictions.length > 0) {
+    sections.push('', 'CONTRADICTIONS FLAGGED');
+    state.contradictions.forEach((c, idx) => {
+      sections.push(`${idx + 1}. ${c.label}: "${c.phraseA}" vs "${c.phraseB}"`);
+    });
+  }
+
+  sections.push(
+    '',
+    '========================================',
+    formatBriefAsText(),
+    '',
+    '========================================',
+    'CHECKLIST',
+    ...(state.checklist.length > 0
+      ? state.checklist.map((t) => `- [${t.status}] ${t.title} (Owner: ${t.owner})`)
+      : ['- No checklist tasks yet.']),
+    '',
+    '========================================',
+    formatQuestionsAsText(),
+    '',
+    '========================================',
+    state.progressUpdate.text || 'No progress update yet.'
+  );
+
+  return sections.join('\n');
 }
 
 /* Progress Update actions */

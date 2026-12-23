@@ -6,6 +6,7 @@ import {
   applyQuestionReply,
   clearAll,
   formatBriefAsText,
+  formatFullReportAsText,
   formatQuestionsAsText,
   getClarityScore,
   getCounts,
@@ -271,5 +272,16 @@ describe('BriefReady store sync & edit protection', () => {
     assert.match(state.briefSections.features.value, /alumni spotlight wall/i);
     assert.ok(state.checklist.some((t) => /alumni spotlight wall/i.test(t.title)));
     assert.equal(state.missingChecks.find((c) => c.id === 'features').status, 'confirmed');
+  });
+
+  it('formats full report containing brief, checklist, questions, and progress update', () => {
+    runAnalysis('Build a college website with student registration by 25 December.');
+    const report = formatFullReportAsText();
+    assert.match(report, /ORIGINAL REQUEST/);
+    assert.match(report, /CLARITY SCORE/);
+    assert.match(report, /BriefReady – Project Brief/);
+    assert.match(report, /CHECKLIST/);
+    assert.match(report, /Client Clarification Questions/);
+    assert.match(report, /Project Progress Update/);
   });
 });

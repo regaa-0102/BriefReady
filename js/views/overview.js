@@ -1,6 +1,7 @@
-import { getClarityScore, getCounts, getState } from '../state/store.js';
+import { formatFullReportAsText, getClarityScore, getCounts, getState } from '../state/store.js';
 import { navigate } from '../router.js';
 import { h, icon, renderEmptyState } from '../utils/dom.js';
+import { downloadTxt } from '../utils/export.js';
 
 export function renderOverview() {
   const state = getState();
@@ -218,11 +219,25 @@ export function renderOverview() {
           h('p', {
             class: 'card-subtitle',
             text: `${state.rawText.length} characters analysed · ${counts.excluded} exclusion${counts.excluded === 1 ? '' : 's'} detected${counts.contradictions ? ` · ${counts.contradictions} contradiction${counts.contradictions === 1 ? '' : 's'} flagged` : ''}.`,
+          }),
+          h('p', {
+            class: 'field-hint',
+            text: 'In-memory only: data clears on refresh — download the full report to keep a copy.',
           })
         ),
         h(
           'div',
           { class: 'btn-group' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-primary btn-sm',
+              onClick: () => downloadTxt('briefready-full-report.txt', formatFullReportAsText()),
+            },
+            icon('download', 14),
+            'Download full report'
+          ),
           h('button', { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => navigate('questions') }, 'View Questions'),
           h('button', { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => navigate('progress-update') }, 'Progress Update')
         )

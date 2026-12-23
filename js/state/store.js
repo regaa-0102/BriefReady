@@ -134,6 +134,7 @@ function createInitialState() {
     // View UI filter state (in memory)
     analysisFilter: 'all',
     analysisCategoryFilter: 'all',
+    showAllQuestions: false,
     editDrafts: { analysis: {}, checklist: {}, questions: {} },
   };
 }
@@ -493,6 +494,7 @@ export function runAnalysis(text) {
   state.contradictions = result.contradictions;
   state.analysisFilter = 'all';
   state.analysisCategoryFilter = 'all';
+  state.showAllQuestions = false;
 
   // Reset derived outputs cleanly for the new analysis
   state.briefSections = Object.fromEntries(
@@ -524,6 +526,11 @@ export function clearAll() {
 export function setAnalysisFilters({ status, category }) {
   if (status !== undefined) state.analysisFilter = status;
   if (category !== undefined) state.analysisCategoryFilter = category;
+  notify();
+}
+
+export function setShowAllQuestions(showAll) {
+  state.showAllQuestions = Boolean(showAll);
   notify();
 }
 

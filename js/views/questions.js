@@ -7,6 +7,7 @@ import {
   getEditDraft,
   getState,
   setEditDraft,
+  setShowAllQuestions,
   undoQuestionReply,
   updateEditDraft,
   updateQuestion,
@@ -124,8 +125,36 @@ export function renderQuestions() {
   if (state.questions.length === 0) {
     listCard.appendChild(h('p', { class: 'item-card-body', text: 'No open client questions right now.' }));
   } else {
-    for (const q of state.questions) {
+    const visibleQuestions = state.showAllQuestions || state.questions.length <= 5
+      ? state.questions
+      : state.questions.slice(0, 5);
+    for (const q of visibleQuestions) {
       listCard.appendChild(renderQuestionCard(q));
+    }
+    if (state.questions.length > 5) {
+      const remaining = state.questions.length - 5;
+      listCard.appendChild(
+        h(
+          'div',
+          { class: 'meta-row' },
+          h('span', {
+            class: 'field-hint',
+            text: state.showAllQuestions
+              ? `Showing all ${state.questions.length} questions.`
+              : `Showing top 5 of ${state.questions.length} questions.`,
+          }),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-secondary btn-sm',
+              'data-focus-id': 'questions-toggle-more',
+              onClick: () => setShowAllQuestions(!state.showAllQuestions),
+            },
+            state.showAllQuestions ? 'Show top 5 only' : `Show more (${remaining})`
+          )
+        )
+      );
     }
   }
 

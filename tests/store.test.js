@@ -14,6 +14,7 @@ import {
   resetBriefSection,
   resetProgressUpdate,
   runAnalysis,
+  setShowAllQuestions,
   undoQuestionReply,
   updateBriefSection,
   updateItemStatus,
@@ -239,5 +240,17 @@ describe('BriefReady store sync & edit protection', () => {
     score = getClarityScore();
     assert.equal(score.settled, 2);
     assert.equal(score.decisions.find((d) => d.id === 'pages').settled, true);
+  });
+
+  it('tracks showAllQuestions toggle and resets it on new analysis', () => {
+    runAnalysis('Build a modern website quickly.');
+    assert.ok(getState().questions.length > 5);
+    assert.equal(getState().showAllQuestions, false);
+
+    setShowAllQuestions(true);
+    assert.equal(getState().showAllQuestions, true);
+
+    runAnalysis('Build a college website.');
+    assert.equal(getState().showAllQuestions, false);
   });
 });

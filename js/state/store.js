@@ -144,13 +144,42 @@ function createInitialState() {
   };
 }
 
-let state = createInitialState();
+const DEMO_SEED_SPECS = [
+  {
+    id: 'demo-req-1',
+    title: 'College Event & Registration Website',
+    clientEmail: 'client_1@brief.test',
+    text: 'Build a college website with student registration and event calendar. Budget is ₹50,000. Launch by 25 December. The client will provide the content.',
+  },
+  {
+    id: 'demo-req-2',
+    title: 'Local Bakery Ordering App',
+    clientEmail: 'client_2@brief.test',
+    text: 'Can you make a simple app ASAP? No payment gateway needed. Users can sign in to track orders. Budget is 5000.',
+  },
+  {
+    id: 'demo-req-3',
+    title: 'Coaching Institute Portal',
+    clientEmail: 'client_3@brief.test',
+    text:
+      'Build a responsive web application for university students with login, course catalog, and search filters. ' +
+      'Deliverables include Figma wireframes, source code, and 5 pages built with React and PostgreSQL. ' +
+      'Target deadline is by 15 March 2027. Approved budget is ₹1,50,000. ' +
+      'The client will provide the content and manage hosting on Vercel.',
+  },
+];
+
+let standaloneState = createInitialState();
+let state = standaloneState;
 let currentUser = null;
+let activeRequestId = null;
+let reqSeq = 1;
+let userDirty = false;
 const listeners = new Set();
 
-function nextId(prefix) {
-  const id = `${prefix}-${state.seq}`;
-  state.seq += 1;
+function nextId(prefix, ws = state) {
+  const id = `${prefix}-${ws.seq}`;
+  ws.seq += 1;
   return id;
 }
 
@@ -160,29 +189,29 @@ function notify() {
   }
 }
 
-function logActivity(message) {
-  state.activityLog.unshift({
-    id: nextId('log'),
+function logActivity(message, ws = state) {
+  ws.activityLog.unshift({
+    id: nextId('log', ws),
     time: nowLabel(),
     message,
   });
-  if (state.activityLog.length > 50) {
-    state.activityLog.length = 50;
+  if (ws.activityLog.length > 50) {
+    ws.activityLog.length = 50;
   }
 }
 
-function recomputeMissingChecks() {
-  state.missingChecks = evaluateMissingChecks(state.rawText, state.items);
+function recomputeMissingChecks(ws = state) {
+  ws.missingChecks = evaluateMissingChecks(ws.rawText, ws.items);
 }
 
-function recomputeContradictions() {
-  state.contradictions = detectContradictions(state.items);
+function recomputeContradictions(ws = state) {
+  ws.contradictions = detectContradictions(ws.items);
 }
 
-function syncBriefFromItems() {
-  const autos = buildBriefAutoValues(state.items);
+function syncBriefFromItems(ws = state) {
+  const autos = buildBriefAutoValues(ws.items);
   for (const section of BRIEF_SECTIONS) {
-    const current = state.briefSections[section.id];
+    const current = ws.briefSections[section.id];
     current.autoValue = autos[section.id];
     if (!current.userEdited) {
       current.value = autos[section.id];
@@ -196,13 +225,13 @@ function itemEvidenceLabel(source) {
     : `Confirmed ${source.categoryLabel.toLowerCase()} — from request: "${source.exactPhrase}"`;
 }
 
-function syncChecklistFromItems({ isInitial = false } = {}) {
-  const confirmedItems = state.items.filter((i) => i.status === 'confirmed');
+function syncChecklistFromItems({ isInitial = false, ws = state } = {}) {
+  const confirmedItems = ws.items.filter((i) => i.status === 'confirmed');
   const confirmedIds = new Set(confirmedItems.map((i) => i.id));
 
   // Keep custom tasks, keep user-edited linked tasks (flag outdated if no longer confirmed)
   const kept = [];
-  for (const task of state.checklist) {
+  for (const task of ws.checklist) {
     if (!task.sourceItemId) {
       kept.push(task);
       continue;
@@ -235,7 +264,7 @@ function syncChecklistFromItems({ isInitial = false } = {}) {
       if (duplicate) continue;
     }
     kept.push({
-      id: nextId('task'),
+      id: nextId('task', ws),
       sourceItemId: item.id,
       category: item.category,
       title: item.title,
@@ -247,13 +276,13 @@ function syncChecklistFromItems({ isInitial = false } = {}) {
     });
   }
 
-  state.checklist = kept;
+  ws.checklist = kept;
 }
 
-function buildGeneratedQuestions() {
+function buildGeneratedQuestions(ws = state) {
   const candidates = [];
 
-  for (const item of state.items) {
+  for (const item of ws.items) {
     if (item.status !== 'unclear') continue;
     candidates.push({
       sourceKey: `item:${item.id}`,
@@ -267,7 +296,7 @@ function buildGeneratedQuestions() {
 
   // Deduplicate vague words by termId
   const seenVague = new Set();
-  for (const v of state.vagueWords) {
+  for (const v of ws.vagueWords) {
     if (seenVague.has(v.termId)) continue;
     seenVague.add(v.termId);
     candidates.push({
@@ -280,7 +309,7 @@ function buildGeneratedQuestions() {
     });
   }
 
-  for (const c of state.contradictions) {
+  for (const c of ws.contradictions) {
     candidates.push({
       sourceKey: `contradiction:${c.type}:${[c.itemIdA, c.itemIdB].sort().join(':')}`,
       sourceType: 'Contradiction',
@@ -291,7 +320,7 @@ function buildGeneratedQuestions() {
     });
   }
 
-  for (const check of state.missingChecks) {
+  for (const check of ws.missingChecks) {
     if (check.status !== 'missing') continue;
     candidates.push({
       sourceKey: `missing:${check.id}`,
@@ -316,12 +345,12 @@ function buildGeneratedQuestions() {
   return Array.from(byText.values());
 }
 
-function syncQuestionsFromAnalysis() {
-  const generated = buildGeneratedQuestions();
+function syncQuestionsFromAnalysis(ws = state) {
+  const generated = buildGeneratedQuestions(ws);
   const generatedByKey = new Map(generated.map((g) => [g.sourceKey, g]));
 
   const kept = [];
-  for (const q of state.questions) {
+  for (const q of ws.questions) {
     if (q.isCustom) {
       kept.push(q);
       continue;
@@ -353,7 +382,7 @@ function syncQuestionsFromAnalysis() {
     if (existingTextKeys.has(tKey)) continue;
     existingTextKeys.add(tKey);
     kept.push({
-      id: nextId('q'),
+      id: nextId('q', ws),
       sourceKey: g.sourceKey,
       sourceType: g.sourceType,
       priority: g.priority,
@@ -367,7 +396,7 @@ function syncQuestionsFromAnalysis() {
   }
 
   sortQuestions(kept);
-  state.questions = kept;
+  ws.questions = kept;
 }
 
 function questionSeqNum(id) {
@@ -385,12 +414,70 @@ function sortQuestions(list) {
   });
 }
 
-function syncProgressUpdate() {
-  const autoText = buildProgressAutoText(state.checklist);
-  state.progressUpdate.autoText = autoText;
-  if (!state.progressUpdate.userEdited) {
-    state.progressUpdate.text = autoText;
+function syncProgressUpdate(ws = state) {
+  const autoText = buildProgressAutoText(ws.checklist);
+  ws.progressUpdate.autoText = autoText;
+  if (!ws.progressUpdate.userEdited) {
+    ws.progressUpdate.text = autoText;
   }
+}
+
+function populateWorkspaceFromAnalysis(ws, text) {
+  const input = String(text || '');
+  const result = analyzeRequest(input);
+  ws.draftRequest = input;
+  ws.rawText = input;
+  ws.analyzed = true;
+  ws.items = result.items;
+  ws.vagueWords = result.vagueWords;
+  ws.missingChecks = result.missingChecks;
+  ws.contradictions = result.contradictions;
+  ws.analysisFilter = 'all';
+  ws.analysisCategoryFilter = 'all';
+  ws.showAllQuestions = false;
+
+  ws.briefSections = Object.fromEntries(
+    BRIEF_SECTIONS.map((s) => [s.id, { value: 'To be confirmed', autoValue: 'To be confirmed', userEdited: false }])
+  );
+  ws.checklist = [];
+  ws.questions = [];
+  ws.progressUpdate = { text: '', autoText: '', userEdited: false };
+  ws.editDrafts = { analysis: {}, checklist: {}, questions: {} };
+  ws.hasUserEdits = false;
+
+  syncBriefFromItems(ws);
+  syncChecklistFromItems({ isInitial: true, ws });
+  syncQuestionsFromAnalysis(ws);
+  syncProgressUpdate(ws);
+  logActivity(
+    `Analysed request (${result.counts.confirmed} Confirmed, ${result.counts.unclear} Unclear, ${result.counts.missing} Missing).`,
+    ws
+  );
+  return result;
+}
+
+function createDemoSeedRequests() {
+  return DEMO_SEED_SPECS.map((spec) => {
+    const ws = createInitialState();
+    populateWorkspaceFromAnalysis(ws, spec.text);
+    return {
+      id: spec.id,
+      title: spec.title,
+      clientEmail: spec.clientEmail,
+      freelancerEmail: null,
+      isDemo: true,
+      createdAt: 'Demo data',
+      sentQuestionsToClient: false,
+      sentUpdatesToClient: [],
+      workspace: ws,
+    };
+  });
+}
+
+let demoRequests = createDemoSeedRequests();
+
+function isClientMutationBlocked() {
+  return currentUser?.role === 'client';
 }
 
 export function subscribe(listener) {
@@ -414,6 +501,14 @@ export function signInClient(email) {
     return { ok: false, error: 'Unknown client email. Allowed accounts: client_1@brief.test to client_9@brief.test.' };
   }
   currentUser = { role: 'client', email: normalized };
+  const own = demoRequests.filter((r) => r.clientEmail === normalized);
+  if (own.length > 0) {
+    activeRequestId = own[0].id;
+    state = own[0].workspace;
+  } else {
+    activeRequestId = null;
+    state = createInitialState();
+  }
   notify();
   return { ok: true, user: currentUser };
 }
@@ -430,13 +525,137 @@ export function signInFreelancer(email) {
     return { ok: false, error: 'Unknown freelancer email. Allowed accounts: freelancer_1@brief.test to freelancer_3@brief.test.' };
   }
   currentUser = { role: 'freelancer', email: normalized };
+  const mine = demoRequests.filter((r) => r.freelancerEmail === normalized);
+  if (mine.length > 0) {
+    activeRequestId = mine[0].id;
+    state = mine[0].workspace;
+  } else {
+    activeRequestId = null;
+    state = standaloneState;
+  }
   notify();
   return { ok: true, user: currentUser };
 }
 
 export function signOut() {
   currentUser = null;
+  activeRequestId = null;
+  state = standaloneState;
   notify();
+}
+
+export function getPoolRequests() {
+  if (currentUser?.role !== 'freelancer') return [];
+  return demoRequests.filter((r) => r.freelancerEmail === null);
+}
+
+export function getVisibleRequestsForUser(user = currentUser) {
+  if (!user) return [];
+  if (user.role === 'client') {
+    return demoRequests.filter((r) => r.clientEmail === user.email);
+  }
+  if (user.role === 'freelancer') {
+    return demoRequests.filter((r) => r.freelancerEmail === user.email);
+  }
+  return [];
+}
+
+export function canUserAccessRequest(requestId, user = currentUser) {
+  const req = demoRequests.find((r) => r.id === requestId);
+  if (!req || !user) return false;
+  if (user.role === 'client') return req.clientEmail === user.email;
+  if (user.role === 'freelancer') return req.freelancerEmail === user.email;
+  return false;
+}
+
+export function getActiveRequest() {
+  if (!activeRequestId) return null;
+  return demoRequests.find((r) => r.id === activeRequestId) || null;
+}
+
+export function selectRequest(requestId) {
+  if (!canUserAccessRequest(requestId, currentUser)) return false;
+  const req = demoRequests.find((r) => r.id === requestId);
+  activeRequestId = req.id;
+  state = req.workspace;
+  notify();
+  return true;
+}
+
+export function submitClientRequest({ title = '', text }) {
+  if (currentUser?.role !== 'client') return null;
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return null;
+
+  const cleanTitle = String(title || '').trim() ||
+    (cleanText.length > 52 ? `${cleanText.slice(0, 49).trim()}...` : cleanText);
+  const ws = createInitialState();
+  populateWorkspaceFromAnalysis(ws, cleanText);
+
+  const req = {
+    id: `req-${reqSeq}`,
+    title: cleanTitle,
+    clientEmail: currentUser.email,
+    freelancerEmail: null,
+    isDemo: false,
+    createdAt: nowLabel(),
+    sentQuestionsToClient: false,
+    sentUpdatesToClient: [],
+    workspace: ws,
+  };
+  reqSeq += 1;
+  demoRequests.unshift(req);
+  activeRequestId = req.id;
+  state = req.workspace;
+  userDirty = true;
+  notify();
+  return req;
+}
+
+export function acceptPoolRequest(requestId) {
+  if (currentUser?.role !== 'freelancer') {
+    return { ok: false, error: 'Only freelancers can accept requests from the common pool.' };
+  }
+  const req = demoRequests.find((r) => r.id === requestId && r.freelancerEmail === null);
+  if (!req) {
+    return { ok: false, error: 'Request is not available in the common pool.' };
+  }
+  req.freelancerEmail = currentUser.email;
+  activeRequestId = req.id;
+  state = req.workspace;
+  userDirty = true;
+  logActivity(`Accepted "${req.title}" from the common pool (${currentUser.email}).`, req.workspace);
+  notify();
+  return { ok: true, request: req };
+}
+
+export function sendQuestionsToClient(requestId = activeRequestId) {
+  if (currentUser?.role !== 'freelancer') return false;
+  const req = demoRequests.find((r) => r.id === requestId && r.freelancerEmail === currentUser.email);
+  if (!req) return false;
+  req.sentQuestionsToClient = true;
+  userDirty = true;
+  logActivity(`Sent ${req.workspace.questions.length} question(s) to ${req.clientEmail}.`, req.workspace);
+  notify();
+  return true;
+}
+
+export function sendUpdateToClient(requestId = activeRequestId) {
+  if (currentUser?.role !== 'freelancer') return false;
+  const req = demoRequests.find((r) => r.id === requestId && r.freelancerEmail === currentUser.email);
+  if (!req) return false;
+  const text = String(req.workspace.progressUpdate.text || '').trim();
+  if (!text) return false;
+  req.sentUpdatesToClient.unshift({
+    id: nextId('upd', req.workspace),
+    time: nowLabel(),
+    sentBy: currentUser.email,
+    text,
+  });
+  userDirty = true;
+  logActivity(`Sent progress update to ${req.clientEmail}.`, req.workspace);
+  notify();
+  return true;
 }
 
 export function getState() {
@@ -444,11 +663,11 @@ export function getState() {
 }
 
 export function hasUnsavedWork() {
-  return state.analyzed || state.draftRequest.trim().length > 0 || state.hasUserEdits;
+  return userDirty || standaloneState.analyzed || standaloneState.draftRequest.trim().length > 0 || standaloneState.hasUserEdits;
 }
 
-export function getCounts() {
-  if (!state.analyzed) {
+export function getCounts(ws = state) {
+  if (!ws.analyzed) {
     return {
       confirmed: 0,
       unclear: 0,
@@ -461,34 +680,34 @@ export function getCounts() {
       tasksDone: 0,
     };
   }
-  const confirmed = state.items.filter((i) => i.status === 'confirmed').length;
-  const unclear = state.items.filter((i) => i.status === 'unclear').length;
-  const excluded = state.items.filter((i) => i.status === 'excluded').length;
-  const missing = state.missingChecks.filter((c) => c.status === 'missing').length;
+  const confirmed = ws.items.filter((i) => i.status === 'confirmed').length;
+  const unclear = ws.items.filter((i) => i.status === 'unclear').length;
+  const excluded = ws.items.filter((i) => i.status === 'excluded').length;
+  const missing = ws.missingChecks.filter((c) => c.status === 'missing').length;
   return {
     confirmed,
     unclear,
     missing,
     excluded,
-    vagueWords: state.vagueWords.length,
-    contradictions: state.contradictions.length,
-    openQuestions: state.questions.filter((q) => !q.reply || q.reply.outcomeStatus === 'unclear').length,
-    tasksTotal: state.checklist.length,
-    tasksDone: state.checklist.filter((t) => t.status === 'Done').length,
+    vagueWords: ws.vagueWords.length,
+    contradictions: ws.contradictions.length,
+    openQuestions: ws.questions.filter((q) => !q.reply || q.reply.outcomeStatus === 'unclear').length,
+    tasksTotal: ws.checklist.length,
+    tasksDone: ws.checklist.filter((t) => t.status === 'Done').length,
   };
 }
 
-export function getClarityScore() {
-  if (!state.analyzed) {
+export function getClarityScore(ws = state) {
+  if (!ws.analyzed) {
     return { settled: 0, total: 12, pct: 0, decisions: [] };
   }
   const decisions = [
     {
       id: 'projectType',
       label: 'Project Type',
-      settled: state.items.some((i) => i.category === 'projectType' && i.status === 'confirmed'),
+      settled: ws.items.some((i) => i.category === 'projectType' && i.status === 'confirmed'),
     },
-    ...state.missingChecks.map((check) => ({
+    ...ws.missingChecks.map((check) => ({
       id: check.id,
       label: check.label,
       settled: check.status === 'confirmed',
@@ -528,46 +747,24 @@ export function setDraftRequest(text) {
 }
 
 export function runAnalysis(text) {
+  if (isClientMutationBlocked()) return false;
   const input = String(text ?? state.draftRequest);
   if (!input.trim()) return false;
 
-  const result = analyzeRequest(input);
-  state.draftRequest = input;
-  state.rawText = input;
-  state.analyzed = true;
-  state.items = result.items;
-  state.vagueWords = result.vagueWords;
-  state.missingChecks = result.missingChecks;
-  state.contradictions = result.contradictions;
-  state.analysisFilter = 'all';
-  state.analysisCategoryFilter = 'all';
-  state.showAllQuestions = false;
-
-  // Reset derived outputs cleanly for the new analysis
-  state.briefSections = Object.fromEntries(
-    BRIEF_SECTIONS.map((s) => [s.id, { value: 'To be confirmed', autoValue: 'To be confirmed', userEdited: false }])
-  );
-  state.checklist = [];
-  state.questions = [];
-  state.progressUpdate = { text: '', autoText: '', userEdited: false };
-  state.editDrafts = { analysis: {}, checklist: {}, questions: {} };
-  state.hasUserEdits = false;
-
-  syncBriefFromItems();
-  syncChecklistFromItems({ isInitial: true });
-  syncQuestionsFromAnalysis();
-  syncProgressUpdate();
-
-  logActivity(
-    `Analysed request (${result.counts.confirmed} Confirmed, ${result.counts.unclear} Unclear, ${result.counts.missing} Missing).`
-  );
+  populateWorkspaceFromAnalysis(state, input);
+  userDirty = true;
   notify();
   return true;
 }
 
 export function clearAll() {
-  state = createInitialState();
+  standaloneState = createInitialState();
+  state = standaloneState;
   currentUser = null;
+  activeRequestId = null;
+  reqSeq = 1;
+  userDirty = false;
+  demoRequests = createDemoSeedRequests();
   notify();
 }
 
@@ -583,6 +780,7 @@ export function setShowAllQuestions(showAll) {
 }
 
 export function updateItemStatus(itemId, newStatus) {
+  if (isClientMutationBlocked()) return false;
   const item = state.items.find((i) => i.id === itemId);
   if (!item || item.status === newStatus) return;
 
@@ -593,6 +791,7 @@ export function updateItemStatus(itemId, newStatus) {
     item.question = `Please clarify: "${item.exactPhrase}"`;
   }
   state.hasUserEdits = true;
+  userDirty = true;
 
   recomputeMissingChecks();
   recomputeContradictions();
@@ -606,6 +805,7 @@ export function updateItemStatus(itemId, newStatus) {
 }
 
 export function updateItemDetails(itemId, { title, category, reason }) {
+  if (isClientMutationBlocked()) return false;
   const item = state.items.find((i) => i.id === itemId);
   if (!item) return;
 
@@ -622,6 +822,7 @@ export function updateItemDetails(itemId, { title, category, reason }) {
   if (reason !== undefined) item.reason = String(reason).trim();
   item.userEdited = true;
   state.hasUserEdits = true;
+  userDirty = true;
 
   recomputeMissingChecks();
   recomputeContradictions();
@@ -636,14 +837,17 @@ export function updateItemDetails(itemId, { title, category, reason }) {
 
 /* Project Brief actions */
 export function updateBriefSection(sectionId, value) {
+  if (isClientMutationBlocked()) return false;
   const sec = state.briefSections[sectionId];
   if (!sec) return;
   sec.value = String(value);
   sec.userEdited = true;
   state.hasUserEdits = true;
+  userDirty = true;
 }
 
 export function resetBriefSection(sectionId) {
+  if (isClientMutationBlocked()) return false;
   const sec = state.briefSections[sectionId];
   if (!sec) return;
   sec.value = sec.autoValue;
@@ -652,7 +856,7 @@ export function resetBriefSection(sectionId) {
   notify();
 }
 
-export function formatBriefAsText() {
+export function formatBriefAsText(ws = state) {
   const lines = [
     'BriefReady – Project Brief',
     'Clarity Before Commitment.',
@@ -663,7 +867,7 @@ export function formatBriefAsText() {
   ];
 
   for (const section of BRIEF_SECTIONS) {
-    const data = state.briefSections[section.id];
+    const data = ws.briefSections[section.id];
     lines.push(section.label.toUpperCase());
     lines.push(data.value || 'To be confirmed');
     lines.push('');
@@ -674,6 +878,7 @@ export function formatBriefAsText() {
 
 /* Checklist actions */
 export function addTask({ title, description = '', owner = 'Team', status = 'To Do' }) {
+  if (isClientMutationBlocked()) return false;
   const cleanTitle = String(title || '').trim();
   if (!cleanTitle) return;
   state.checklist.push({
@@ -688,12 +893,14 @@ export function addTask({ title, description = '', owner = 'Team', status = 'To 
     sourceOutdated: false,
   });
   state.hasUserEdits = true;
+  userDirty = true;
   syncProgressUpdate();
   logActivity(`Added checklist task "${cleanTitle}".`);
   notify();
 }
 
 export function updateTask(taskId, patch) {
+  if (isClientMutationBlocked()) return false;
   const task = state.checklist.find((t) => t.id === taskId);
   if (!task) return;
   if (patch.title !== undefined && String(patch.title).trim()) {
@@ -712,17 +919,20 @@ export function updateTask(taskId, patch) {
     task.status = patch.status;
   }
   state.hasUserEdits = true;
+  userDirty = true;
   syncProgressUpdate();
   logActivity(`Updated task "${task.title}" (${task.status}).`);
   notify();
 }
 
 export function deleteTask(taskId) {
+  if (isClientMutationBlocked()) return false;
   const idx = state.checklist.findIndex((t) => t.id === taskId);
   if (idx === -1) return;
   const [removed] = state.checklist.splice(idx, 1);
   clearEditDraft('checklist', taskId);
   state.hasUserEdits = true;
+  userDirty = true;
   syncProgressUpdate();
   logActivity(`Deleted checklist task "${removed.title}".`);
   notify();
@@ -730,6 +940,7 @@ export function deleteTask(taskId) {
 
 /* Client Questions actions */
 export function addQuestion({ text, priority = 'Medium', reason = '' }) {
+  if (isClientMutationBlocked()) return false;
   const cleanText = String(text || '').trim();
   if (!cleanText) return;
   const key = normalizeTextKey(cleanText);
@@ -750,12 +961,14 @@ export function addQuestion({ text, priority = 'Medium', reason = '' }) {
   });
   sortQuestions(state.questions);
   state.hasUserEdits = true;
+  userDirty = true;
   logActivity('Added a custom client question.');
   notify();
   return true;
 }
 
 export function updateQuestion(questionId, { text, priority }) {
+  if (isClientMutationBlocked()) return false;
   const q = state.questions.find((item) => item.id === questionId);
   if (!q) return;
   if (text !== undefined && String(text).trim()) q.text = String(text).trim();
@@ -763,16 +976,19 @@ export function updateQuestion(questionId, { text, priority }) {
   q.userEdited = true;
   sortQuestions(state.questions);
   state.hasUserEdits = true;
+  userDirty = true;
   logActivity('Edited a client question.');
   notify();
 }
 
 export function deleteQuestion(questionId) {
+  if (isClientMutationBlocked()) return false;
   const idx = state.questions.findIndex((q) => q.id === questionId);
   if (idx === -1) return;
   state.questions.splice(idx, 1);
   clearEditDraft('questions', questionId);
   state.hasUserEdits = true;
+  userDirty = true;
   logActivity('Deleted a client question.');
   notify();
 }
@@ -829,6 +1045,7 @@ export function applyQuestionReply(questionId, replyText) {
     undoSnapshot,
   };
   state.hasUserEdits = true;
+  userDirty = true;
 
   recomputeMissingChecks();
   recomputeContradictions();
@@ -928,12 +1145,15 @@ export function formatFullReportAsText() {
 
 /* Progress Update actions */
 export function updateProgressText(text) {
+  if (isClientMutationBlocked()) return false;
   state.progressUpdate.text = String(text);
   state.progressUpdate.userEdited = true;
   state.hasUserEdits = true;
+  userDirty = true;
 }
 
 export function resetProgressUpdate() {
+  if (isClientMutationBlocked()) return false;
   state.progressUpdate.text = state.progressUpdate.autoText;
   state.progressUpdate.userEdited = false;
   logActivity('Reset progress update from current checklist statuses.');

@@ -3,13 +3,30 @@ import assert from 'node:assert/strict';
 import {
   DEMO_CLIENT_ACCOUNTS,
   DEMO_FREELANCER_ACCOUNTS,
+  acceptPoolRequest,
+  addTask,
+  applyQuestionReply,
+  canUserAccessRequest,
   clearAll,
+  deleteTask,
+  getActiveRequest,
   getCurrentUser,
+  getPoolRequests,
   getState,
+  getVisibleRequestsForUser,
+  hasUnsavedWork,
   runAnalysis,
+  selectRequest,
+  sendQuestionsToClient,
+  sendUpdateToClient,
   signInClient,
   signInFreelancer,
   signOut,
+  submitClientRequest,
+  updateBriefSection,
+  updateItemDetails,
+  updateItemStatus,
+  updateTask,
 } from '../js/state/store.js';
 import {
   getDefaultRouteForUser,
@@ -109,5 +126,115 @@ describe('BriefReady Demo Mode authentication & role restrictions', () => {
     const freelancerMenuIds = getVisibleRoutesForUser(freelancerUser).map((r) => r.id);
     assert.ok(freelancerMenuIds.includes('freelancer-dashboard'));
     assert.ok(!freelancerMenuIds.includes('client-dashboard'));
+  });
+
+  it('preloads demo requests in the common pool and isolates client requests', () => {
+    assert.equal(hasUnsavedWork(), false, 'preloaded demo data alone should not mark session dirty');
+
+    signInFreelancer('freelancer_1@brief.test');
+    const pool = getPoolRequests();
+    assert.ok(pool.length >= 3, 'should preload sample requests in pool');
+    assert.ok(pool.every((r) => r.isDemo && r.freelancerEmail === null));
+
+    // Client_4 submits a new request -> goes to common pool
+    signInClient('client_4@brief.test');
+    const created = submitClientRequest({
+      title: 'Shop Inventory Site',
+      text: 'Build a shop website with inventory tracking. Budget is ₹45,000.',
+    });
+    assert.ok(created);
+    assert.equal(created.isDemo, false);
+    assert.equal(created.freelancerEmail, null);
+
+    // Client_5 cannot see Client_4's or Client_1's request
+    signInClient('client_5@brief.test');
+    assert.equal(getVisibleRequestsForUser().length, 0);
+    assert.equal(canUserAccessRequest(created.id), false);
+    assert.equal(selectRequest(created.id), false);
+
+    // Freelancer_1 sees the new request in the pool
+    signInFreelancer('freelancer_1@brief.test');
+    assert.ok(getPoolRequests().some((r) => r.id === created.id));
+  });
+
+  it('maps accepted pool request to client and freelancer and hides it from other freelancers', () => {
+    signInFreelancer('freelancer_1@brief.test');
+    const target = getPoolRequests()[0];
+    assert.ok(target);
+
+    const acc = acceptPoolRequest(target.id);
+    assert.equal(acc.ok, true);
+    assert.equal(acc.request.freelancerEmail, 'freelancer_1@brief.test');
+
+    // Removed from pool for everyone
+    assert.ok(!getPoolRequests().some((r) => r.id === target.id));
+
+    // Freelancer_2 cannot see or accept it
+    signInFreelancer('freelancer_2@brief.test');
+    assert.ok(!getPoolRequests().some((r) => r.id === target.id));
+    assert.ok(!getVisibleRequestsForUser().some((r) => r.id === target.id));
+    assert.equal(canUserAccessRequest(target.id), false);
+    assert.equal(selectRequest(target.id), false);
+    const dupAccept = acceptPoolRequest(target.id);
+    assert.equal(dupAccept.ok, false);
+
+    // Freelancer_1 still sees it mapped, and Client_1 still sees it mapped
+    signInFreelancer('freelancer_1@brief.test');
+    assert.ok(getVisibleRequestsForUser().some((r) => r.id === target.id));
+    signInClient(target.clientEmail);
+    const clientReq = getVisibleRequestsForUser().find((r) => r.id === target.id);
+    assert.equal(clientReq.freelancerEmail, 'freelancer_1@brief.test');
+  });
+
+  it('keeps requests isolated, lets freelancer send questions/updates, and blocks client edits to labels/checklist', () => {
+    signInFreelancer('freelancer_1@brief.test');
+    const [first, second] = getPoolRequests();
+    acceptPoolRequest(first.id);
+    acceptPoolRequest(second.id);
+
+    // Edit first request only
+    selectRequest(first.id);
+    const taskId = getState().checklist[0].id;
+    updateTask(taskId, { status: 'Done' });
+    sendQuestionsToClient(first.id);
+    sendUpdateToClient(first.id);
+
+    // Second request remains untouched
+    selectRequest(second.id);
+    assert.ok(getState().checklist.every((t) => t.status === 'To Do'));
+    assert.equal(getActiveRequest().sentQuestionsToClient, false);
+    assert.equal(getActiveRequest().sentUpdatesToClient.length, 0);
+
+    // Client signs in -> sees sent questions and updates, can reply, CANNOT edit labels or checklist
+    signInClient(first.clientEmail);
+    selectRequest(first.id);
+    const reqForClient = getActiveRequest();
+    assert.equal(reqForClient.sentQuestionsToClient, true);
+    assert.equal(reqForClient.sentUpdatesToClient.length, 1);
+
+    const item = getState().items[0];
+    const origStatus = item.status;
+    assert.equal(updateItemStatus(item.id, 'excluded'), false);
+    assert.equal(updateItemDetails(item.id, { title: 'Hacked' }), false);
+    assert.equal(getState().items[0].status, origStatus);
+
+    const origTaskCount = getState().checklist.length;
+    assert.equal(addTask({ title: 'Unauthorized task' }), false);
+    assert.equal(updateTask(taskId, { status: 'To Do' }), false);
+    assert.equal(deleteTask(taskId), false);
+    assert.equal(updateBriefSection('budget', 'Hacked'), false);
+    assert.equal(getState().checklist.length, origTaskCount);
+
+    // Client CAN answer a question sent to them
+    const q = getState().questions[0];
+    assert.ok(q);
+    const replyRes = applyQuestionReply(q.id, '5');
+    assert.ok(replyRes);
+
+    // Sign out and switch back to freelancer -> client reply is preserved!
+    signOut();
+    signInFreelancer('freelancer_1@brief.test');
+    selectRequest(first.id);
+    assert.ok(getState().questions.some((itemQ) => itemQ.id === q.id && itemQ.reply?.text === '5'));
   });
 });

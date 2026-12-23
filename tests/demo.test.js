@@ -9,7 +9,9 @@ import {
   canUserAccessRequest,
   clearAll,
   deleteTask,
+  formatFullReportAsText,
   getActiveRequest,
+  getClarityScore,
   getCurrentUser,
   getPoolRequests,
   getSentQuestionsForRequest,
@@ -28,6 +30,7 @@ import {
   signInFreelancer,
   signOut,
   submitClientRequest,
+  undoQuestionReply,
   updateBriefSection,
   updateItemDetails,
   updateItemStatus,
@@ -321,5 +324,79 @@ describe('BriefReady Demo Mode authentication & role restrictions', () => {
     // Send all remaining questions
     assert.equal(sendQuestionsToClient(req.id), true);
     assert.ok(getState().questions.every((q) => q.sentToClient));
+  });
+
+  it('enforces multi-freelancer and multi-client visibility isolation across pool and accepted requests', () => {
+    signInClient('client_7@brief.test');
+    const req7 = submitClientRequest({ title: 'Clinic Booking', text: 'Build a clinic website. Budget is ₹40,000.' });
+    signInClient('client_8@brief.test');
+    const req8 = submitClientRequest({ title: 'Tutor Portal', text: 'Build a portal. Budget is ₹60,000.' });
+
+    // Clients cannot accept pool requests
+    assert.equal(acceptPoolRequest(req7.id).ok, false);
+
+    // Freelancer_1 accepts req7; Freelancer_2 accepts req8
+    signInFreelancer('freelancer_1@brief.test');
+    assert.equal(acceptPoolRequest(req7.id).ok, true);
+    signInFreelancer('freelancer_2@brief.test');
+    assert.equal(acceptPoolRequest(req8.id).ok, true);
+
+    // Freelancer_3 cannot see either accepted request in pool or accepted list
+    signInFreelancer('freelancer_3@brief.test');
+    assert.equal(getPoolRequests().some((r) => r.id === req7.id || r.id === req8.id), false);
+    assert.equal(getVisibleRequestsForUser().length, 0);
+    assert.equal(canUserAccessRequest(req7.id), false);
+    assert.equal(canUserAccessRequest(req8.id), false);
+
+    // client_7 only sees req7; client_8 only sees req8
+    signInClient('client_7@brief.test');
+    assert.deepEqual(getVisibleRequestsForUser().map((r) => r.id), [req7.id]);
+    signInClient('client_8@brief.test');
+    assert.deepEqual(getVisibleRequestsForUser().map((r) => r.id), [req8.id]);
+  });
+
+  it('runs main workflow end-to-end: contradictions, manual category/label, reply undo, checklist, and full report', () => {
+    signInClient('client_9@brief.test');
+    const req = submitClientRequest({
+      title: 'Event Site',
+      text: 'Build a modern website. No login needed. Users can sign in. Support alumni spotlight wall.',
+    });
+
+    signInFreelancer('freelancer_1@brief.test');
+    assert.equal(acceptPoolRequest(req.id).ok, true);
+
+    // Contradiction flagged, unrecognised statement classified by hand
+    assert.equal(getState().contradictions.length, 1);
+    const unrec = getState().items.find((i) => i.category === 'unclassified');
+    assert.ok(unrec);
+    updateItemDetails(unrec.id, { category: 'features' });
+    updateItemStatus(unrec.id, 'confirmed');
+
+    // Send pages question -> client replies -> undo -> re-reply
+    const pagesQ = getState().questions.find((q) => q.sourceKey === 'missing:pages');
+    assert.ok(pagesQ);
+    sendQuestionToClient(pagesQ.id, req.id);
+
+    signInClient('client_9@brief.test');
+    assert.equal(applyQuestionReply(pagesQ.id, '5').outcomeStatus, 'confirmed');
+    assert.equal(undoQuestionReply(pagesQ.id), true);
+    assert.equal(getUnreadQuestionsCountForRequest(getActiveRequest()), 1);
+    assert.equal(applyQuestionReply(pagesQ.id, '6').outcomeStatus, 'confirmed');
+
+    // Freelancer updates checklist status, sends update, and exports full report
+    signInFreelancer('freelancer_1@brief.test');
+    selectRequest(req.id);
+    const task = getState().checklist.find((t) => /6 pages/i.test(t.title));
+    assert.ok(task);
+    updateTask(task.id, { status: 'Done' });
+    sendUpdateToClient(req.id);
+
+    const score = getClarityScore();
+    assert.ok(score.settled >= 3);
+    const report = formatFullReportAsText();
+    assert.match(report, /CLARITY SCORE/);
+    assert.match(report, /CONTRADICTIONS FLAGGED/);
+    assert.match(report, /Client reply \(confirmed\): "6"/);
+    assert.match(report, /\[Done\] 6 pages/);
   });
 });

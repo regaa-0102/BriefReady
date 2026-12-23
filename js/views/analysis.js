@@ -1,5 +1,14 @@
 import { CATEGORIES } from '../engine/rules.js';
-import { getState, setAnalysisFilters, updateItemDetails, updateItemStatus } from '../state/store.js';
+import {
+  clearEditDraft,
+  getEditDraft,
+  getState,
+  setAnalysisFilters,
+  setEditDraft,
+  updateEditDraft,
+  updateItemDetails,
+  updateItemStatus,
+} from '../state/store.js';
 import { navigate } from '../router.js';
 import { h, icon, renderEmptyState, showToast, statusBadge } from '../utils/dom.js';
 
@@ -219,6 +228,7 @@ export function renderAnalysis() {
           type: 'button',
           class: `filter-pill ${state.analysisFilter === f.id ? 'is-active' : ''}`,
           'aria-pressed': String(state.analysisFilter === f.id),
+          'data-focus-id': `analysis-filter-${f.id}`,
           text: f.label,
           onClick: () => setAnalysisFilters({ status: f.id }),
         })
@@ -251,8 +261,6 @@ export function renderAnalysis() {
 }
 
 function renderAnalysisItemCard(item) {
-  let isEditing = false;
-
   const card = h('article', { class: 'item-card' });
 
   const renderViewMode = () => {
@@ -264,6 +272,7 @@ function renderAnalysisItemCard(item) {
         class: 'select',
         style: 'width:auto;padding:0.32rem 0.6rem;font-size:0.8rem;',
         'aria-label': `Label for ${item.title}`,
+        'data-focus-id': `item-status-${item.id}`,
         onChange: (e) => {
           updateItemStatus(item.id, e.target.value);
           showToast(`Updated label to ${e.target.value}. Downstream views synced.`, 'success');
@@ -303,9 +312,14 @@ function renderAnalysisItemCard(item) {
           {
             type: 'button',
             class: 'btn btn-ghost btn-sm',
+            'data-focus-id': `item-edit-${item.id}`,
             onClick: () => {
-              isEditing = true;
-              renderEditMode();
+              const draft = setEditDraft('analysis', item.id, {
+                title: item.title,
+                category: item.category,
+                reason: item.reason || '',
+              });
+              renderEditMode(draft, true);
             },
           },
           icon('edit', 14),
@@ -315,16 +329,35 @@ function renderAnalysisItemCard(item) {
     );
   };
 
-  const renderEditMode = () => {
+  const renderEditMode = (draft, shouldFocus = false) => {
     while (card.firstChild) card.removeChild(card.firstChild);
 
-    const titleInput = h('input', { type: 'text', class: 'input', value: item.title, 'aria-label': 'Item title' });
+    const titleInput = h('input', {
+      type: 'text',
+      class: 'input',
+      value: draft.title,
+      'aria-label': 'Item title',
+      'data-focus-id': `item-edit-title-${item.id}`,
+      onInput: (e) => updateEditDraft('analysis', item.id, { title: e.target.value }),
+    });
     const catSelect = h(
       'select',
-      { class: 'select', 'aria-label': 'Item category' },
-      ...CATEGORIES.map((c) => h('option', { value: c.id, text: c.label, selected: item.category === c.id }))
+      {
+        class: 'select',
+        'aria-label': 'Item category',
+        'data-focus-id': `item-edit-cat-${item.id}`,
+        onChange: (e) => updateEditDraft('analysis', item.id, { category: e.target.value }),
+      },
+      ...CATEGORIES.map((c) => h('option', { value: c.id, text: c.label, selected: draft.category === c.id }))
     );
-    const reasonInput = h('textarea', { class: 'textarea', style: 'min-height:70px;', value: item.reason || '', 'aria-label': 'Explanation or note' });
+    const reasonInput = h('textarea', {
+      class: 'textarea',
+      style: 'min-height:70px;',
+      value: draft.reason || '',
+      'aria-label': 'Explanation or note',
+      'data-focus-id': `item-edit-reason-${item.id}`,
+      onInput: (e) => updateEditDraft('analysis', item.id, { reason: e.target.value }),
+    });
 
     card.appendChild(
       h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Item Title' }), titleInput),
@@ -340,20 +373,26 @@ function renderAnalysisItemCard(item) {
           h('button', {
             type: 'button',
             class: 'btn btn-secondary btn-sm',
+            'data-focus-id': `item-edit-cancel-${item.id}`,
             onClick: () => {
-              isEditing = false;
+              clearEditDraft('analysis', item.id);
               renderViewMode();
+              const editBtn = card.querySelector(`[data-focus-id="item-edit-${item.id}"]`);
+              if (editBtn) editBtn.focus({ preventScroll: true });
             },
           }, 'Cancel'),
           h('button', {
             type: 'button',
             class: 'btn btn-primary btn-sm',
+            'data-focus-id': `item-edit-save-${item.id}`,
+            'data-focus-fallback': `item-edit-${item.id}`,
             onClick: () => {
               if (!titleInput.value.trim()) {
                 showToast('Title cannot be empty.', 'error');
                 titleInput.focus();
                 return;
               }
+              clearEditDraft('analysis', item.id);
               updateItemDetails(item.id, {
                 title: titleInput.value,
                 category: catSelect.value,
@@ -365,9 +404,14 @@ function renderAnalysisItemCard(item) {
         )
       )
     );
-    titleInput.focus();
+    if (shouldFocus) titleInput.focus();
   };
 
-  renderViewMode();
+  const existingDraft = getEditDraft('analysis', item.id);
+  if (existingDraft) {
+    renderEditMode(existingDraft, false);
+  } else {
+    renderViewMode();
+  }
   return card;
 }

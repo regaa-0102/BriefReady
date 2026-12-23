@@ -82,7 +82,13 @@ export function renderProgressUpdate() {
           state.progressUpdate.userEdited
             ? h(
                 'button',
-                { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => resetProgressUpdate() },
+                {
+                  type: 'button',
+                  class: 'btn btn-secondary btn-sm',
+                  'data-focus-id': 'progress-reset',
+                  'data-focus-fallback': 'progress-update-text',
+                  onClick: () => resetProgressUpdate(),
+                },
                 icon('refresh', 14),
                 'Reset to Latest'
               )

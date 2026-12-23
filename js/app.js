@@ -164,7 +164,17 @@ function updateSessionIndicator() {
   }
 }
 
-function renderCurrentView() {
+function findFocusTarget(container, key) {
+  if (!key) return null;
+  const byId = document.getElementById(key);
+  if (byId && container.contains(byId) && !byId.disabled) return byId;
+  for (const el of container.querySelectorAll('[data-focus-id]')) {
+    if (el.dataset.focusId === key && !el.disabled) return el;
+  }
+  return null;
+}
+
+function renderCurrentView({ preserveUI = false } = {}) {
   currentRoute = getRouteFromHash();
   const meta = getRouteMeta(currentRoute);
 
@@ -179,13 +189,41 @@ function renderCurrentView() {
 
   const main = document.getElementById('main-content');
   if (!main) return;
+
+  let savedScrollX = 0;
+  let savedScrollY = 0;
+  let focusKey = '';
+  let fallbackKey = '';
+  let selStart = null;
+  let selEnd = null;
+  let activeTag = '';
+
+  if (preserveUI) {
+    savedScrollX = window.scrollX;
+    savedScrollY = window.scrollY;
+    const active = document.activeElement;
+    if (active && main.contains(active)) {
+      focusKey = active.dataset?.focusId || active.id || '';
+      fallbackKey = active.dataset?.focusFallback || '';
+      activeTag = active.tagName;
+      if (typeof active.selectionStart === 'number') {
+        selStart = active.selectionStart;
+        selEnd = active.selectionEnd;
+      }
+    }
+  }
+
   clear(main);
 
   const renderer = VIEW_RENDERERS[currentRoute];
   if (renderer) {
-    main.appendChild(renderer());
+    const viewEl = renderer();
+    if (preserveUI && viewEl.classList) {
+      viewEl.classList.remove('view-enter');
+    }
+    main.appendChild(viewEl);
   } else {
-    const wrapper = h('div', { class: 'stack view-enter' });
+    const wrapper = h('div', { class: preserveUI ? 'stack' : 'stack view-enter' });
     wrapper.appendChild(
       renderEmptyState({
         iconName: meta.icon,
@@ -196,6 +234,21 @@ function renderCurrentView() {
       })
     );
     main.appendChild(wrapper);
+  }
+
+  if (preserveUI) {
+    window.scrollTo(savedScrollX, savedScrollY);
+    const target = findFocusTarget(main, focusKey) || findFocusTarget(main, fallbackKey);
+    if (target) {
+      target.focus({ preventScroll: true });
+      if (selStart !== null && target.tagName === activeTag && typeof target.setSelectionRange === 'function') {
+        try {
+          target.setSelectionRange(selStart, selEnd);
+        } catch {
+          // Ignore for non-selectable input types
+        }
+      }
+    }
   }
 }
 
@@ -234,7 +287,7 @@ function bindEvents() {
   });
 
   subscribe(() => {
-    renderCurrentView();
+    renderCurrentView({ preserveUI: true });
   });
 }
 

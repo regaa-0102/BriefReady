@@ -137,6 +137,8 @@ export function renderBrief() {
                 {
                   type: 'button',
                   class: 'btn btn-ghost btn-sm',
+                  'data-focus-id': `brief-reset-${section.id}`,
+                  'data-focus-fallback': `brief-${section.id}`,
                   onClick: () => resetBriefSection(section.id),
                 },
                 icon('refresh', 14),

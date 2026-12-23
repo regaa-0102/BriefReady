@@ -1,8 +1,12 @@
 import {
   addQuestion,
+  clearEditDraft,
   deleteQuestion,
   formatQuestionsAsText,
+  getEditDraft,
   getState,
+  setEditDraft,
+  updateEditDraft,
   updateQuestion,
 } from '../state/store.js';
 import { navigate } from '../router.js';
@@ -82,7 +86,7 @@ export function renderQuestions() {
         { class: 'meta-row' },
         h('div', { class: 'field', style: 'flex:1;min-width:220px;' }, h('label', { for: 'new-question-text', class: 'sr-only', text: 'Question text' }), qTextInput),
         h('div', { class: 'field', style: 'width:130px;' }, h('label', { for: 'new-question-priority', class: 'sr-only', text: 'Priority' }), qPrioritySelect),
-        h('button', { type: 'submit', class: 'btn btn-primary' }, icon('plus', 16), 'Add')
+        h('button', { type: 'submit', class: 'btn btn-primary', 'data-focus-id': 'add-question-submit' }, icon('plus', 16), 'Add')
       )
     )
   );
@@ -102,7 +106,7 @@ export function renderQuestions() {
       h(
         'div',
         {},
-        h('h2', { class: 'card-title', text: `Open Questions (${state.questions.length})` }),
+        h('h2', { id: 'questions-list-heading', tabindex: '-1', class: 'card-title', text: `Open Questions (${state.questions.length})` }),
         h('p', { class: 'card-subtitle', text: 'Sorted High → Medium → Low with duplicates removed automatically.' })
       ),
       h(
@@ -159,7 +163,15 @@ function renderQuestionCard(q) {
           ),
           h(
             'button',
-            { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => renderEdit() },
+            {
+              type: 'button',
+              class: 'btn btn-ghost btn-sm',
+              'data-focus-id': `q-edit-${q.id}`,
+              onClick: () => {
+                const draft = setEditDraft('questions', q.id, { text: q.text, priority: q.priority });
+                renderEdit(draft, true);
+              },
+            },
             icon('edit', 14),
             'Edit'
           ),
@@ -169,6 +181,8 @@ function renderQuestionCard(q) {
               type: 'button',
               class: 'btn btn-ghost btn-sm',
               'aria-label': 'Delete question',
+              'data-focus-id': `q-delete-${q.id}`,
+              'data-focus-fallback': 'questions-list-heading',
               onClick: async () => {
                 const ok = await showConfirmDialog({
                   title: 'Delete question?',
@@ -178,6 +192,8 @@ function renderQuestionCard(q) {
                 });
                 if (!ok) return;
                 deleteQuestion(q.id);
+                const heading = document.getElementById('questions-list-heading');
+                if (heading) heading.focus({ preventScroll: true });
                 showToast('Question deleted.');
               },
             },
@@ -209,16 +225,29 @@ function renderQuestionCard(q) {
     }
   };
 
-  const renderEdit = () => {
+  const renderEdit = (draft, shouldFocus = false) => {
     while (card.firstChild) card.removeChild(card.firstChild);
 
-    const textArea = h('textarea', { class: 'textarea', style: 'min-height:80px;', value: q.text, 'aria-label': 'Question text' });
+    const textArea = h('textarea', {
+      class: 'textarea',
+      style: 'min-height:80px;',
+      value: draft.text,
+      'aria-label': 'Question text',
+      'data-focus-id': `q-edit-text-${q.id}`,
+      onInput: (e) => updateEditDraft('questions', q.id, { text: e.target.value }),
+    });
     const pSelect = h(
       'select',
-      { class: 'select', style: 'max-width:180px;', 'aria-label': 'Question priority' },
-      h('option', { value: 'High', text: 'High', selected: q.priority === 'High' }),
-      h('option', { value: 'Medium', text: 'Medium', selected: q.priority === 'Medium' }),
-      h('option', { value: 'Low', text: 'Low', selected: q.priority === 'Low' })
+      {
+        class: 'select',
+        style: 'max-width:180px;',
+        'aria-label': 'Question priority',
+        'data-focus-id': `q-edit-priority-${q.id}`,
+        onChange: (e) => updateEditDraft('questions', q.id, { priority: e.target.value }),
+      },
+      h('option', { value: 'High', text: 'High', selected: draft.priority === 'High' }),
+      h('option', { value: 'Medium', text: 'Medium', selected: draft.priority === 'Medium' }),
+      h('option', { value: 'Low', text: 'Low', selected: draft.priority === 'Low' })
     );
 
     card.appendChild(
@@ -231,16 +260,29 @@ function renderQuestionCard(q) {
         h(
           'div',
           { class: 'btn-group' },
-          h('button', { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => renderView() }, 'Cancel'),
+          h('button', {
+            type: 'button',
+            class: 'btn btn-secondary btn-sm',
+            'data-focus-id': `q-edit-cancel-${q.id}`,
+            onClick: () => {
+              clearEditDraft('questions', q.id);
+              renderView();
+              const editBtn = card.querySelector(`[data-focus-id="q-edit-${q.id}"]`);
+              if (editBtn) editBtn.focus({ preventScroll: true });
+            },
+          }, 'Cancel'),
           h('button', {
             type: 'button',
             class: 'btn btn-primary btn-sm',
+            'data-focus-id': `q-edit-save-${q.id}`,
+            'data-focus-fallback': `q-edit-${q.id}`,
             onClick: () => {
               if (!textArea.value.trim()) {
                 showToast('Question text cannot be empty.', 'error');
                 textArea.focus();
                 return;
               }
+              clearEditDraft('questions', q.id);
               updateQuestion(q.id, { text: textArea.value, priority: pSelect.value });
               showToast('Question updated.', 'success');
             },
@@ -248,9 +290,14 @@ function renderQuestionCard(q) {
         )
       )
     );
-    textArea.focus();
+    if (shouldFocus) textArea.focus();
   };
 
-  renderView();
+  const existingDraft = getEditDraft('questions', q.id);
+  if (existingDraft) {
+    renderEdit(existingDraft, false);
+  } else {
+    renderView();
+  }
   return card;
 }

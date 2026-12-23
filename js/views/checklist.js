@@ -1,8 +1,12 @@
 import {
   TASK_STATUSES,
   addTask,
+  clearEditDraft,
   deleteTask,
+  getEditDraft,
   getState,
+  setEditDraft,
+  updateEditDraft,
   updateTask,
 } from '../state/store.js';
 import { navigate } from '../router.js';
@@ -123,7 +127,7 @@ export function renderChecklist() {
       'div',
       { class: 'meta-row' },
       h('div', { class: 'field', style: 'flex:1;min-width:220px;' }, h('label', { for: 'new-task-desc', class: 'sr-only', text: 'Description' }), descInput),
-      h('button', { type: 'submit', class: 'btn btn-primary' }, icon('plus', 16), 'Add Task')
+      h('button', { type: 'submit', class: 'btn btn-primary', 'data-focus-id': 'add-task-submit' }, icon('plus', 16), 'Add Task')
     )
   );
   wrapper.appendChild(addForm);
@@ -137,7 +141,7 @@ export function renderChecklist() {
       h(
         'div',
         {},
-        h('h2', { class: 'card-title', text: `Checklist Tasks (${total})` }),
+        h('h2', { id: 'checklist-list-heading', tabindex: '-1', class: 'card-title', text: `Checklist Tasks (${total})` }),
         h('p', { class: 'card-subtitle', text: 'Status changes update the Progress Update automatically unless you edited it manually.' })
       ),
       h('button', { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => navigate('progress-update') }, 'Open Progress Update', icon('arrowRight', 14))
@@ -173,6 +177,7 @@ function renderTaskCard(task) {
         class: 'select',
         style: 'width:auto;padding:0.32rem 0.6rem;font-size:0.8rem;',
         'aria-label': `Status for ${task.title}`,
+        'data-focus-id': `task-status-${task.id}`,
         onChange: (e) => {
           updateTask(task.id, { status: e.target.value });
           showToast(`Marked "${task.title}" as ${e.target.value}.`, 'success');
@@ -197,7 +202,20 @@ function renderTaskCard(task) {
           { class: 'btn-group' },
           h(
             'button',
-            { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => renderEdit() },
+            {
+              type: 'button',
+              class: 'btn btn-ghost btn-sm',
+              'data-focus-id': `task-edit-${task.id}`,
+              onClick: () => {
+                const draft = setEditDraft('checklist', task.id, {
+                  title: task.title,
+                  owner: task.owner,
+                  description: task.description,
+                  status: task.status,
+                });
+                renderEdit(draft, true);
+              },
+            },
             icon('edit', 14),
             'Edit'
           ),
@@ -207,6 +225,8 @@ function renderTaskCard(task) {
               type: 'button',
               class: 'btn btn-ghost btn-sm',
               'aria-label': `Delete task ${task.title}`,
+              'data-focus-id': `task-delete-${task.id}`,
+              'data-focus-fallback': 'checklist-list-heading',
               onClick: async () => {
                 const ok = await showConfirmDialog({
                   title: 'Delete task?',
@@ -216,6 +236,8 @@ function renderTaskCard(task) {
                 });
                 if (!ok) return;
                 deleteTask(task.id);
+                const heading = document.getElementById('checklist-list-heading');
+                if (heading) heading.focus({ preventScroll: true });
                 showToast('Task deleted.');
               },
             },
@@ -252,16 +274,42 @@ function renderTaskCard(task) {
     );
   };
 
-  const renderEdit = () => {
+  const renderEdit = (draft, shouldFocus = false) => {
     while (card.firstChild) card.removeChild(card.firstChild);
 
-    const tInput = h('input', { type: 'text', class: 'input', value: task.title, 'aria-label': 'Task title' });
-    const oInput = h('input', { type: 'text', class: 'input', value: task.owner, 'aria-label': 'Task owner' });
-    const dInput = h('textarea', { class: 'textarea', style: 'min-height:70px;', value: task.description, 'aria-label': 'Task description' });
+    const tInput = h('input', {
+      type: 'text',
+      class: 'input',
+      value: draft.title,
+      'aria-label': 'Task title',
+      'data-focus-id': `task-edit-title-${task.id}`,
+      onInput: (e) => updateEditDraft('checklist', task.id, { title: e.target.value }),
+    });
+    const oInput = h('input', {
+      type: 'text',
+      class: 'input',
+      value: draft.owner,
+      'aria-label': 'Task owner',
+      'data-focus-id': `task-edit-owner-${task.id}`,
+      onInput: (e) => updateEditDraft('checklist', task.id, { owner: e.target.value }),
+    });
+    const dInput = h('textarea', {
+      class: 'textarea',
+      style: 'min-height:70px;',
+      value: draft.description,
+      'aria-label': 'Task description',
+      'data-focus-id': `task-edit-desc-${task.id}`,
+      onInput: (e) => updateEditDraft('checklist', task.id, { description: e.target.value }),
+    });
     const sSelect = h(
       'select',
-      { class: 'select', 'aria-label': 'Task status' },
-      ...TASK_STATUSES.map((s) => h('option', { value: s, text: s, selected: task.status === s }))
+      {
+        class: 'select',
+        'aria-label': 'Task status',
+        'data-focus-id': `task-edit-status-${task.id}`,
+        onChange: (e) => updateEditDraft('checklist', task.id, { status: e.target.value }),
+      },
+      ...TASK_STATUSES.map((s) => h('option', { value: s, text: s, selected: draft.status === s }))
     );
 
     card.appendChild(
@@ -280,16 +328,29 @@ function renderTaskCard(task) {
         h(
           'div',
           { class: 'btn-group' },
-          h('button', { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => renderView() }, 'Cancel'),
+          h('button', {
+            type: 'button',
+            class: 'btn btn-secondary btn-sm',
+            'data-focus-id': `task-edit-cancel-${task.id}`,
+            onClick: () => {
+              clearEditDraft('checklist', task.id);
+              renderView();
+              const editBtn = card.querySelector(`[data-focus-id="task-edit-${task.id}"]`);
+              if (editBtn) editBtn.focus({ preventScroll: true });
+            },
+          }, 'Cancel'),
           h('button', {
             type: 'button',
             class: 'btn btn-primary btn-sm',
+            'data-focus-id': `task-edit-save-${task.id}`,
+            'data-focus-fallback': `task-edit-${task.id}`,
             onClick: () => {
               if (!tInput.value.trim()) {
                 showToast('Task title cannot be empty.', 'error');
                 tInput.focus();
                 return;
               }
+              clearEditDraft('checklist', task.id);
               updateTask(task.id, {
                 title: tInput.value,
                 owner: oInput.value,
@@ -302,9 +363,14 @@ function renderTaskCard(task) {
         )
       )
     );
-    tInput.focus();
+    if (shouldFocus) tInput.focus();
   };
 
-  renderView();
+  const existingDraft = getEditDraft('checklist', task.id);
+  if (existingDraft) {
+    renderEdit(existingDraft, false);
+  } else {
+    renderView();
+  }
   return card;
 }

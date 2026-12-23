@@ -133,6 +133,7 @@ function createInitialState() {
     // View UI filter state (in memory)
     analysisFilter: 'all',
     analysisCategoryFilter: 'all',
+    editDrafts: { analysis: {}, checklist: {}, questions: {} },
   };
 }
 
@@ -403,6 +404,28 @@ export function getCounts() {
   };
 }
 
+export function getEditDraft(scope, id) {
+  return state.editDrafts[scope]?.[id] || null;
+}
+
+export function setEditDraft(scope, id, draft) {
+  if (!state.editDrafts[scope]) state.editDrafts[scope] = {};
+  state.editDrafts[scope][id] = { ...draft };
+  return state.editDrafts[scope][id];
+}
+
+export function updateEditDraft(scope, id, patch) {
+  const existing = state.editDrafts[scope]?.[id];
+  if (!existing) return;
+  Object.assign(existing, patch);
+}
+
+export function clearEditDraft(scope, id) {
+  if (state.editDrafts[scope]) {
+    delete state.editDrafts[scope][id];
+  }
+}
+
 export function setDraftRequest(text) {
   state.draftRequest = String(text ?? '');
   // Don't re-render whole view on every keystroke; notify only if needed
@@ -429,6 +452,7 @@ export function runAnalysis(text) {
   state.checklist = [];
   state.questions = [];
   state.progressUpdate = { text: '', autoText: '', userEdited: false };
+  state.editDrafts = { analysis: {}, checklist: {}, questions: {} };
   state.hasUserEdits = false;
 
   syncBriefFromItems();
@@ -587,6 +611,7 @@ export function deleteTask(taskId) {
   const idx = state.checklist.findIndex((t) => t.id === taskId);
   if (idx === -1) return;
   const [removed] = state.checklist.splice(idx, 1);
+  clearEditDraft('checklist', taskId);
   state.hasUserEdits = true;
   syncProgressUpdate();
   logActivity(`Deleted checklist task "${removed.title}".`);
@@ -636,6 +661,7 @@ export function deleteQuestion(questionId) {
   const idx = state.questions.findIndex((q) => q.id === questionId);
   if (idx === -1) return;
   state.questions.splice(idx, 1);
+  clearEditDraft('questions', questionId);
   state.hasUserEdits = true;
   logActivity('Deleted a client question.');
   notify();

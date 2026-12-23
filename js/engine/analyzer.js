@@ -159,7 +159,31 @@ function normalizeValue(str) {
     .trim();
 }
 
-function findMatchesInClause(clause, patterns) {
+function findUrlEmailSpans(clause) {
+  const spans = [];
+  const patterns = [
+    /(?:https?:\/\/|ftp:\/\/|www\.)[^\s"'()[\]<>]+/gi,
+    /[^\s@"'()[\]<>]+@[^\s@"'()[\]<>]+\.[^\s@"'()[\]<>]+/gi,
+    /\b(?:[a-z0-9-]+\.)+(?:com|org|edu|gov|io|co|uk|in|dev|app|ai|me|us|ca|de|fr|au|info|biz|tech|xyz|site|online|store)(?:\.[a-z]{2,4})?(?::\d+)?(?:[\/?#][^\s"'()[\]<>]*)?/gi,
+  ];
+  for (const baseRegex of patterns) {
+    const regex = new RegExp(baseRegex.source, baseRegex.flags);
+    let m;
+    while ((m = regex.exec(clause.text)) !== null) {
+      if (!m[0]) break;
+      const start = clause.start + m.index;
+      spans.push({ start, end: start + m[0].length });
+    }
+  }
+  return spans;
+}
+
+function overlapsExcludedSpan(match, excludeSpans) {
+  if (!excludeSpans || excludeSpans.length === 0) return false;
+  return excludeSpans.some((s) => match.start < s.end && match.end > s.start);
+}
+
+function findMatchesInClause(clause, patterns, excludeSpans = []) {
   const matches = [];
   for (const baseRegex of patterns) {
     const regex = new RegExp(baseRegex.source, baseRegex.flags);
@@ -171,7 +195,9 @@ function findMatchesInClause(clause, patterns) {
       const leadOffset = m[0].indexOf(trimmed);
       const start = clause.start + m.index + (leadOffset >= 0 ? leadOffset : 0);
       const end = start + trimmed.length;
-      matches.push({ value: trimmed, start, end });
+      const candidate = { value: trimmed, start, end };
+      if (overlapsExcludedSpan(candidate, excludeSpans)) continue;
+      matches.push(candidate);
     }
   }
   return dedupeOverlappingMatches(matches);
@@ -381,6 +407,7 @@ export function analyzeRequest(rawText) {
       const uncertaintyReason = getUncertaintyReason(clause);
       const isUncertain = Boolean(uncertaintyReason);
       const exclusion = isExclusionClause(clause.text);
+      const urlEmailSpans = findUrlEmailSpans(clause);
 
       // 1. Handle explicit exclusions/negations first so they are never misclassified as features.
       if (exclusion) {
@@ -505,7 +532,7 @@ export function analyzeRequest(rawText) {
       }
 
       // 5. Technologies
-      const techMatches = findMatchesInClause(clause, TECHNOLOGY_PATTERNS);
+      const techMatches = findMatchesInClause(clause, TECHNOLOGY_PATTERNS, urlEmailSpans);
       for (const m of techMatches) {
         const localStart = m.start - clause.start;
         if (isMatchNegated(clause.text, localStart)) {
@@ -537,7 +564,7 @@ export function analyzeRequest(rawText) {
       }
 
       // 6. Project Type
-      const projectMatches = findMatchesInClause(clause, PROJECT_TYPE_PATTERNS);
+      const projectMatches = findMatchesInClause(clause, PROJECT_TYPE_PATTERNS, urlEmailSpans);
       for (const m of projectMatches) {
         const localStart = m.start - clause.start;
         if (isMatchNegated(clause.text, localStart)) {
@@ -574,7 +601,7 @@ export function analyzeRequest(rawText) {
       }
 
       // 7. Features
-      const featureMatches = findMatchesInClause(clause, FEATURE_PATTERNS);
+      const featureMatches = findMatchesInClause(clause, FEATURE_PATTERNS, urlEmailSpans);
       for (const m of featureMatches) {
         const localStart = m.start - clause.start;
         if (isMatchNegated(clause.text, localStart)) {
@@ -609,7 +636,7 @@ export function analyzeRequest(rawText) {
       }
 
       // 8. Deliverables
-      const deliverableMatches = findMatchesInClause(clause, DELIVERABLE_PATTERNS);
+      const deliverableMatches = findMatchesInClause(clause, DELIVERABLE_PATTERNS, urlEmailSpans);
       for (const m of deliverableMatches) {
         const localStart = m.start - clause.start;
         if (isMatchNegated(clause.text, localStart)) {

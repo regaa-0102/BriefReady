@@ -190,6 +190,16 @@ describe('BriefReady analysis engine', () => {
     assert.equal(result.items[1].exactPhrase, 'Email john.doe@sub.college.edu for assets.');
   });
 
+  it('does not match technologies or project types from words inside URLs or emails', () => {
+    const input = 'Check https://portal.example.com/react/blog.html and email dev@node-app.com. Build a website with Next.js.';
+    const result = analyzeRequest(input);
+
+    assert.ok(!result.items.some((i) => i.category === 'projectType' && /portal|blog|app/i.test(i.exactPhrase)), 'must not match project types inside URLs or emails');
+    assert.ok(!result.items.some((i) => i.category === 'technologies' && /react|html|node/i.test(i.exactPhrase)), 'must not match technologies inside URLs or emails');
+    assert.ok(result.items.some((i) => i.category === 'projectType' && /website/i.test(i.exactPhrase)));
+    assert.ok(result.items.some((i) => i.category === 'technologies' && /Next\.js/i.test(i.exactPhrase)));
+  });
+
   it('marks budgets without a written currency as Unclear and asks whether they are in rupees', () => {
     for (const input of ['Budget is 5000.', 'budget: 10k']) {
       const result = analyzeRequest(input);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addQuestion,
   addTask,
+  applyQuestionReply,
   clearAll,
   formatBriefAsText,
   formatQuestionsAsText,
@@ -12,6 +13,7 @@ import {
   resetBriefSection,
   resetProgressUpdate,
   runAnalysis,
+  undoQuestionReply,
   updateBriefSection,
   updateItemStatus,
   updateProgressText,
@@ -182,5 +184,40 @@ describe('BriefReady store sync & edit protection', () => {
     assert.equal(conflictQ.priority, 'High');
     assert.match(conflictQ.text, /no login needed/i);
     assert.match(conflictQ.text, /sign in/i);
+  });
+
+  it('applies client replies with Client reply evidence, supports Undo, and keeps manual edits', () => {
+    const original = 'Build a modern website quickly.';
+    runAnalysis(original);
+
+    // Manually edit Project Brief features section before applying a client reply
+    updateBriefSection('features', 'My hand-edited features note.');
+
+    const pagesQ = getState().questions.find((q) => q.sourceKey === 'missing:pages');
+    assert.ok(pagesQ);
+
+    const applied = applyQuestionReply(pagesQ.id, '5');
+    assert.equal(applied.outcomeStatus, 'confirmed');
+
+    let state = getState();
+    assert.equal(state.rawText, original, 'original request text must stay unchanged');
+    const pagesItem = state.items.find((i) => i.evidenceSource === 'Client reply' && /5 pages/i.test(i.title));
+    assert.ok(pagesItem, 'should add confirmed 5 pages item from reply');
+    assert.equal(pagesItem.status, 'confirmed');
+    assert.equal(pagesItem.replyText, '5');
+    assert.equal(state.missingChecks.find((c) => c.id === 'pages').status, 'confirmed');
+    assert.match(state.briefSections.deliverables.value, /5 pages/i);
+    assert.ok(state.checklist.some((t) => /5 pages/i.test(t.title)));
+    assert.equal(state.briefSections.features.value, 'My hand-edited features note.');
+
+    // Undo restores previous state while keeping manual brief edit intact
+    const undone = undoQuestionReply(pagesQ.id);
+    assert.equal(undone, true);
+    state = getState();
+    assert.equal(state.rawText, original);
+    assert.equal(state.items.some((i) => i.evidenceSource === 'Client reply'), false);
+    assert.equal(state.missingChecks.find((c) => c.id === 'pages').status, 'missing');
+    assert.equal(state.briefSections.deliverables.value, 'To be confirmed');
+    assert.equal(state.briefSections.features.value, 'My hand-edited features note.');
   });
 });

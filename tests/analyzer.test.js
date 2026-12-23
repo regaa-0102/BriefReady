@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeRequest } from '../js/engine/analyzer.js';
+import { analyzeRequest, evaluateClientReply } from '../js/engine/analyzer.js';
 import { MISSING_CHECKS } from '../js/engine/rules.js';
 
 describe('BriefReady analysis engine', () => {
@@ -304,5 +304,26 @@ describe('BriefReady analysis engine', () => {
     for (const id of ['pages', 'features', 'targetUsers', 'deadline', 'budget', 'content', 'design', 'hosting', 'revisions', 'testing', 'acceptanceCriteria']) {
       assert.ok(labels.includes(id), `missing check "${id}" not configured`);
     }
+  });
+
+  it('evaluates client replies in question context (short "5" for pages vs vague replies)', () => {
+    const pagesQ = { sourceKey: 'missing:pages', text: 'Which specific pages, screens, or views need to be included in this project?' };
+    const clearPages = evaluateClientReply(pagesQ, '5', []);
+    assert.equal(clearPages.outcomeStatus, 'confirmed');
+    assert.equal(clearPages.newItems[0].category, 'deliverables');
+    assert.match(clearPages.newItems[0].title, /5 pages/i);
+    assert.equal(clearPages.newItems[0].evidenceSource, 'Client reply');
+
+    const deadlineQ = { sourceKey: 'missing:deadline', text: 'What is the target delivery date?' };
+    const vagueDeadline = evaluateClientReply(deadlineQ, 'maybe next month', []);
+    assert.equal(vagueDeadline.outcomeStatus, 'unclear');
+    assert.equal(vagueDeadline.newItems[0].status, 'unclear');
+
+    const budgetQ = { sourceKey: 'missing:budget', text: 'What is the approved budget?' };
+    const bareBudget = evaluateClientReply(budgetQ, '5000', []);
+    assert.equal(bareBudget.outcomeStatus, 'unclear');
+    const rupeeBudget = evaluateClientReply(budgetQ, '₹50,000', []);
+    assert.equal(rupeeBudget.outcomeStatus, 'confirmed');
+    assert.equal(rupeeBudget.newItems[0].title, '₹50,000');
   });
 });

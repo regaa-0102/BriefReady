@@ -1,4 +1,4 @@
-import { analyzeRequest, detectContradictions, evaluateMissingChecks } from '../engine/analyzer.js';
+import { analyzeRequest, detectContradictions, evaluateClientReply, evaluateMissingChecks } from '../engine/analyzer.js';
 import { CATEGORY_MAP } from '../engine/rules.js';
 
 const PRIORITY_ORDER = { High: 0, Medium: 1, Low: 2 };
@@ -183,6 +183,12 @@ function syncBriefFromItems() {
   }
 }
 
+function itemEvidenceLabel(source) {
+  return source.evidenceSource === 'Client reply'
+    ? `Confirmed ${source.categoryLabel.toLowerCase()} — Client reply: "${source.replyText || source.exactPhrase}"`
+    : `Confirmed ${source.categoryLabel.toLowerCase()} — from request: "${source.exactPhrase}"`;
+}
+
 function syncChecklistFromItems({ isInitial = false } = {}) {
   const confirmedItems = state.items.filter((i) => i.status === 'confirmed');
   const confirmedIds = new Set(confirmedItems.map((i) => i.id));
@@ -202,7 +208,7 @@ function syncChecklistFromItems({ isInitial = false } = {}) {
         title: task.userEdited ? task.title : source.title,
         description: task.userEdited
           ? task.description
-          : `Confirmed ${source.categoryLabel.toLowerCase()} — from request: "${source.exactPhrase}"`,
+          : itemEvidenceLabel(source),
       });
     } else if (task.userEdited) {
       kept.push({ ...task, sourceOutdated: true });
@@ -226,7 +232,7 @@ function syncChecklistFromItems({ isInitial = false } = {}) {
       sourceItemId: item.id,
       category: item.category,
       title: item.title,
-      description: `Confirmed ${item.categoryLabel.toLowerCase()} — from request: "${item.exactPhrase}"`,
+      description: itemEvidenceLabel(item),
       owner: defaultOwnerForCategory(item.category),
       status: 'To Do',
       userEdited: false,
@@ -324,6 +330,8 @@ function syncQuestionsFromAnalysis() {
         evidence: fresh.evidence,
         sourceType: fresh.sourceType,
       });
+    } else if (q.reply) {
+      kept.push({ ...q, sourceOutdated: false });
     } else if (q.userEdited) {
       kept.push({ ...q, sourceOutdated: true });
     }
@@ -416,7 +424,7 @@ export function getCounts() {
     excluded,
     vagueWords: state.vagueWords.length,
     contradictions: state.contradictions.length,
-    openQuestions: state.questions.length,
+    openQuestions: state.questions.filter((q) => !q.reply || q.reply.outcomeStatus === 'unclear').length,
     tasksTotal: state.checklist.length,
     tasksDone: state.checklist.filter((t) => t.status === 'Done').length,
   };
@@ -686,6 +694,100 @@ export function deleteQuestion(questionId) {
   state.hasUserEdits = true;
   logActivity('Deleted a client question.');
   notify();
+}
+
+export function applyQuestionReply(questionId, replyText) {
+  const q = state.questions.find((item) => item.id === questionId);
+  if (!q) return null;
+
+  const evalResult = evaluateClientReply(q, replyText, state.items);
+  if (!evalResult) return null;
+
+  const undoSnapshot = {
+    modifiedItems: [],
+    addedItemIds: [],
+    prevReply: q.reply ? { ...q.reply } : null,
+  };
+
+  if (evalResult.promoteItemId) {
+    const target = state.items.find((i) => i.id === evalResult.promoteItemId);
+    if (target) {
+      undoSnapshot.modifiedItems.push({ id: target.id, prev: { ...target } });
+      if (!target.originalPhrase) {
+        target.originalPhrase = target.exactPhrase;
+      }
+      target.status = evalResult.promoteStatus;
+      target.isExclusion = evalResult.promoteStatus === 'excluded';
+      target.evidenceSource = 'Client reply';
+      target.replyText = evalResult.replyText;
+      if (!target.userEdited && evalResult.newItems.length === 1 && evalResult.newItems[0].title) {
+        target.title = evalResult.newItems[0].title;
+      }
+      target.reason = evalResult.promoteStatus === 'confirmed'
+        ? 'Confirmed from client reply.'
+        : evalResult.promoteStatus === 'excluded'
+          ? 'Excluded per client reply.'
+          : target.reason;
+      if (evalResult.promoteStatus !== 'unclear') {
+        target.question = '';
+      }
+    }
+  } else {
+    for (const newItem of evalResult.newItems) {
+      const id = nextId('item-reply');
+      state.items.push({ ...newItem, id });
+      undoSnapshot.addedItemIds.push(id);
+    }
+  }
+
+  q.reply = {
+    text: evalResult.replyText,
+    outcomeStatus: evalResult.outcomeStatus,
+    summary: evalResult.summary,
+    appliedAt: nowLabel(),
+    undoSnapshot,
+  };
+  state.hasUserEdits = true;
+
+  recomputeMissingChecks();
+  recomputeContradictions();
+  syncBriefFromItems();
+  syncChecklistFromItems();
+  syncQuestionsFromAnalysis();
+  syncProgressUpdate();
+
+  logActivity(`Applied client reply ("${evalResult.replyText}") — ${evalResult.outcomeStatus}.`);
+  notify();
+  return q.reply;
+}
+
+export function undoQuestionReply(questionId) {
+  const q = state.questions.find((item) => item.id === questionId);
+  if (!q || !q.reply || !q.reply.undoSnapshot) return false;
+
+  const snap = q.reply.undoSnapshot;
+  if (snap.addedItemIds.length > 0) {
+    const removeIds = new Set(snap.addedItemIds);
+    state.items = state.items.filter((item) => !removeIds.has(item.id));
+  }
+  for (const mod of snap.modifiedItems) {
+    const idx = state.items.findIndex((i) => i.id === mod.id);
+    if (idx !== -1) {
+      state.items[idx] = { ...mod.prev };
+    }
+  }
+  q.reply = snap.prevReply;
+
+  recomputeMissingChecks();
+  recomputeContradictions();
+  syncBriefFromItems();
+  syncChecklistFromItems();
+  syncQuestionsFromAnalysis();
+  syncProgressUpdate();
+
+  logActivity(`Undid client reply for "${q.text}".`);
+  notify();
+  return true;
 }
 
 export function formatQuestionsAsText() {

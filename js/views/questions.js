@@ -1,16 +1,18 @@
 import {
   addQuestion,
+  applyQuestionReply,
   clearEditDraft,
   deleteQuestion,
   formatQuestionsAsText,
   getEditDraft,
   getState,
   setEditDraft,
+  undoQuestionReply,
   updateEditDraft,
   updateQuestion,
 } from '../state/store.js';
 import { navigate } from '../router.js';
-import { h, icon, priorityBadge, renderEmptyState, showConfirmDialog, showToast } from '../utils/dom.js';
+import { h, icon, priorityBadge, renderEmptyState, showConfirmDialog, showToast, statusBadge } from '../utils/dom.js';
 import { copyText } from '../utils/export.js';
 
 export function renderQuestions() {
@@ -220,6 +222,81 @@ function renderQuestionCard(q) {
             class: 'notice-content',
             text: 'The linked item in Analysis was updated, but this question was kept because you edited it manually.',
           })
+        )
+      );
+    }
+
+    if (q.reply) {
+      card.appendChild(
+        h(
+          'div',
+          { class: 'item-card-footer' },
+          h(
+            'div',
+            { class: 'stack-sm', style: 'flex:1;min-width:220px;' },
+            h(
+              'div',
+              { class: 'btn-group' },
+              statusBadge(q.reply.outcomeStatus),
+              h('span', { class: 'badge badge-neutral', text: 'Client reply' }),
+              h('span', { class: 'field-hint', text: q.reply.summary })
+            ),
+            h('blockquote', { class: 'evidence-quote', text: `Client reply: "${q.reply.text}"` })
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-secondary btn-sm',
+              'data-focus-id': `q-reply-undo-${q.id}`,
+              'data-focus-fallback': `q-reply-input-${q.id}`,
+              onClick: () => {
+                undoQuestionReply(q.id);
+                showToast('Client reply undone.', 'info');
+              },
+            },
+            icon('refresh', 14),
+            'Undo'
+          )
+        )
+      );
+    } else {
+      const replyInput = h('input', {
+        type: 'text',
+        class: 'input',
+        placeholder: 'Paste client reply (e.g. "5", "₹50,000", "by 25 December")...',
+        'aria-label': `Client reply for ${q.text}`,
+        'data-focus-id': `q-reply-input-${q.id}`,
+      });
+      card.appendChild(
+        h(
+          'form',
+          {
+            class: 'item-card-footer',
+            onSubmit: (e) => {
+              e.preventDefault();
+              if (!replyInput.value.trim()) {
+                showToast('Please enter a client reply first.', 'error');
+                replyInput.focus();
+                return;
+              }
+              const res = applyQuestionReply(q.id, replyInput.value);
+              if (res) {
+                showToast(res.summary, res.outcomeStatus === 'confirmed' ? 'success' : 'info');
+              }
+            },
+          },
+          h('div', { style: 'flex:1;min-width:200px;' }, replyInput),
+          h(
+            'button',
+            {
+              type: 'submit',
+              class: 'btn btn-primary btn-sm',
+              'data-focus-id': `q-reply-apply-${q.id}`,
+              'data-focus-fallback': `q-reply-undo-${q.id}`,
+            },
+            'Apply Reply'
+          )
         )
       );
     }

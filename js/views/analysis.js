@@ -366,7 +366,13 @@ function renderAnalysisItemCard(item) {
       h(
         'div',
         { class: 'item-card-header' },
-        h('div', { class: 'btn-group' }, statusBadge(item.status), h('span', { class: 'badge badge-neutral', text: item.categoryLabel })),
+        h(
+          'div',
+          { class: 'btn-group' },
+          statusBadge(item.status),
+          h('span', { class: 'badge badge-neutral', text: item.categoryLabel }),
+          item.evidenceSource === 'Client reply' ? h('span', { class: 'badge badge-neutral', text: 'Client reply' }) : null
+        ),
         item.userEdited ? h('span', { class: 'badge badge-neutral', text: 'Edited' }) : null
       )
     );
@@ -374,13 +380,32 @@ function renderAnalysisItemCard(item) {
     if (item.reason) {
       card.appendChild(h('p', { class: 'item-card-body', text: item.reason }));
     }
-    card.appendChild(
-      h(
-        'blockquote',
-        { class: 'evidence-quote', 'aria-label': 'Exact phrase from request' },
-        `Exact phrase: "${item.exactPhrase}"`
-      )
-    );
+    if (item.evidenceSource === 'Client reply') {
+      if (item.originalPhrase) {
+        card.appendChild(
+          h(
+            'blockquote',
+            { class: 'evidence-quote', 'aria-label': 'Exact phrase from original request' },
+            `Original request: "${item.originalPhrase}"`
+          )
+        );
+      }
+      card.appendChild(
+        h(
+          'blockquote',
+          { class: 'evidence-quote', 'aria-label': 'Client reply evidence' },
+          `Client reply: "${item.replyText || item.exactPhrase}"`
+        )
+      );
+    } else {
+      card.appendChild(
+        h(
+          'blockquote',
+          { class: 'evidence-quote', 'aria-label': 'Exact phrase from request' },
+          `Exact phrase: "${item.exactPhrase}"`
+        )
+      );
+    }
     card.appendChild(
       h(
         'div',

@@ -876,6 +876,226 @@ export function detectContradictions(items) {
   return contradictions;
 }
 
+const SHORT_NUMBER_WORD_PATTERN = /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)$/i;
+const AFFIRMATIVE_REPLY_PATTERN = /^(?:yes|yeah|yep|confirmed|confirm|ok|okay|sure|approved|include|included|go\s+ahead)\b[.!]*$/i;
+const NEGATIVE_REPLY_PATTERN = /^(?:no|nope|not\s+needed|not\s+required|exclude|skip|omit|remove|out\s+of\s+scope)\b[.!]*$/i;
+
+function getReplyContext(question, currentItems) {
+  const sourceKey = String(question?.sourceKey || '');
+  const text = String(question?.text || '');
+  if (sourceKey.startsWith('missing:')) {
+    const checkId = sourceKey.slice('missing:'.length);
+    const catByCheck = {
+      pages: 'deliverables',
+      features: 'features',
+      targetUsers: 'constraints',
+      deadline: 'deadlines',
+      budget: 'budget',
+      content: 'responsibilities',
+      design: 'deliverables',
+      hosting: 'technologies',
+      revisions: 'deliverables',
+      testing: 'acceptanceCriteria',
+      acceptanceCriteria: 'acceptanceCriteria',
+    };
+    return { kind: 'missing', checkId, expectedCategory: catByCheck[checkId] || 'constraints', linkedItem: null };
+  }
+  if (sourceKey.startsWith('vague:')) {
+    const termId = sourceKey.slice('vague:'.length);
+    const checkByTerm = {
+      quickly: 'deadline',
+      asap: 'deadline',
+      'user-friendly': 'targetUsers',
+      'easy-to-use': 'targetUsers',
+      simple: 'features',
+    };
+    const catByTerm = {
+      quickly: 'deadlines',
+      asap: 'deadlines',
+      'user-friendly': 'constraints',
+      'easy-to-use': 'constraints',
+      simple: 'features',
+      modern: 'deliverables',
+      attractive: 'deliverables',
+      professional: 'constraints',
+      'high-quality': 'acceptanceCriteria',
+    };
+    return {
+      kind: 'vague',
+      termId,
+      checkId: checkByTerm[termId] || '',
+      expectedCategory: catByTerm[termId] || 'constraints',
+      linkedItem: null,
+    };
+  }
+  if (sourceKey.startsWith('item:')) {
+    const itemId = sourceKey.slice('item:'.length);
+    const linkedItem = (currentItems || []).find((i) => i.id === itemId) || null;
+    return {
+      kind: 'item',
+      checkId: linkedItem?.category === 'deadlines' ? 'deadline' : linkedItem?.category === 'budget' ? 'budget' : '',
+      expectedCategory: linkedItem?.category || 'unclassified',
+      linkedItem,
+    };
+  }
+  if (sourceKey.startsWith('contradiction:')) {
+    return { kind: 'contradiction', checkId: '', expectedCategory: 'constraints', linkedItem: null };
+  }
+  // Custom question fallback based on question phrasing
+  if (/\b(?:pages?|screens?|views?)\b/i.test(text)) return { kind: 'custom', checkId: 'pages', expectedCategory: 'deliverables', linkedItem: null };
+  if (/\brevisions?\b/i.test(text)) return { kind: 'custom', checkId: 'revisions', expectedCategory: 'deliverables', linkedItem: null };
+  if (/\bbudget\b/i.test(text)) return { kind: 'custom', checkId: 'budget', expectedCategory: 'budget', linkedItem: null };
+  if (/\b(?:deadline|target\s+date|delivery\s+date)\b/i.test(text)) return { kind: 'custom', checkId: 'deadline', expectedCategory: 'deadlines', linkedItem: null };
+  return { kind: 'custom', checkId: '', expectedCategory: 'unclassified', linkedItem: null };
+}
+
+/**
+ * Evaluate a client reply in the context of the question it answers.
+ * Never mutates the original request text; tags extracted items with "Client reply" evidence.
+ */
+export function evaluateClientReply(question, replyText, currentItems = []) {
+  const clean = String(replyText || '').trim();
+  if (!clean) return null;
+
+  const ctx = getReplyContext(question, currentItems);
+  const replyVague = detectVagueWords(clean);
+  const replyVagueTime = VAGUE_TIME_PATTERN.test(clean);
+  const replyUncertain = UNCERTAINTY_PATTERN.test(clean);
+  const replyIsQuestion = clean.endsWith('?') || QUESTION_START_PATTERN.test(clean);
+  const isVagueOrUncertain = replyVague.length > 0 || replyVagueTime || replyUncertain || replyIsQuestion;
+
+  // Handle direct confirmation/rejection on an existing unclear item
+  if (ctx.linkedItem) {
+    if (AFFIRMATIVE_REPLY_PATTERN.test(clean)) {
+      return {
+        outcomeStatus: 'confirmed',
+        promoteItemId: ctx.linkedItem.id,
+        promoteStatus: 'confirmed',
+        newItems: [],
+        replyText: clean,
+        summary: `Confirmed "${ctx.linkedItem.title}" from client reply.`,
+      };
+    }
+    if (NEGATIVE_REPLY_PATTERN.test(clean)) {
+      return {
+        outcomeStatus: 'excluded',
+        promoteItemId: ctx.linkedItem.id,
+        promoteStatus: 'excluded',
+        newItems: [],
+        replyText: clean,
+        summary: `Marked "${ctx.linkedItem.title}" as excluded from client reply.`,
+      };
+    }
+  }
+
+  let contextualInput = clean;
+  if (ctx.checkId === 'pages' || (ctx.linkedItem?.category === 'deliverables' && /\b(?:pages?|screens?|views?)\b/i.test(question?.text || ''))) {
+    if (SHORT_NUMBER_WORD_PATTERN.test(clean)) {
+      contextualInput = `${clean} pages`;
+    }
+  } else if (ctx.checkId === 'revisions') {
+    if (SHORT_NUMBER_WORD_PATTERN.test(clean)) {
+      contextualInput = `${clean} rounds of revisions`;
+    }
+  } else if (ctx.checkId === 'budget') {
+    if (!/\b(?:budget|cost|price|fee|quote)\b/i.test(clean) && /\d/.test(clean)) {
+      contextualInput = `Budget is ${clean}`;
+    }
+  } else if (ctx.checkId === 'deadline') {
+    if (/^\d+\s+(?:days?|weeks?|months?|business\s+days?|working\s+days?)$/i.test(clean)) {
+      contextualInput = `within ${clean}`;
+    } else if (!/\b(?:by|before|on|until|within|in|deadline|target)\b/i.test(clean) && !isVagueOrUncertain && !SHORT_NUMBER_WORD_PATTERN.test(clean)) {
+      contextualInput = `Target deadline is ${clean}`;
+    }
+  } else if (ctx.checkId === 'targetUsers') {
+    if (!/^(?:for|target)\b/i.test(clean) && !isVagueOrUncertain) {
+      contextualInput = `Target users: for ${clean}`;
+    }
+  } else if (ctx.checkId === 'content') {
+    if (/^(?:client|the\s+client|we|us|our\s+team|team)$/i.test(clean)) {
+      contextualInput = `${/^(?:we|us|our)/i.test(clean) ? 'We' : 'The client'} will provide the content.`;
+    }
+  }
+
+  const parsed = analyzeRequest(contextualInput);
+  const specificItems = parsed.items.filter((i) => i.category !== 'unclassified');
+
+  let resultItems = [];
+  if (specificItems.length > 0) {
+    resultItems = specificItems.map((item) => {
+      const status = isVagueOrUncertain ? 'unclear' : item.status;
+      return {
+        ...item,
+        status,
+        title: SHORT_NUMBER_WORD_PATTERN.test(clean) ? item.title : (item.category === 'budget' || item.category === 'deadlines' ? clean : item.title),
+        exactPhrase: clean,
+        replyText: clean,
+        evidenceSource: 'Client reply',
+        start: null,
+        end: null,
+        resolvedCheckId: status === 'confirmed' && ctx.checkId ? ctx.checkId : '',
+        reason: status === 'confirmed'
+          ? 'Confirmed from client reply.'
+          : (isVagueOrUncertain ? 'Client reply contains vague or uncertain wording.' : item.reason),
+      };
+    });
+  } else {
+    const canConfirmFromContext =
+      !isVagueOrUncertain &&
+      ctx.expectedCategory !== 'unclassified' &&
+      ctx.expectedCategory !== 'budget' &&
+      ctx.expectedCategory !== 'deadlines' &&
+      !SHORT_NUMBER_WORD_PATTERN.test(clean);
+
+    const status = canConfirmFromContext ? 'confirmed' : 'unclear';
+    const category = canConfirmFromContext ? ctx.expectedCategory : (ctx.expectedCategory !== 'unclassified' ? ctx.expectedCategory : 'unclassified');
+    resultItems = [
+      {
+        id: 'reply-1',
+        category,
+        categoryLabel: CATEGORY_MAP[category] || category,
+        title: clean,
+        status,
+        exactPhrase: clean,
+        replyText: clean,
+        evidenceSource: 'Client reply',
+        start: null,
+        end: null,
+        resolvedCheckId: status === 'confirmed' && ctx.checkId ? ctx.checkId : '',
+        reason: status === 'confirmed'
+          ? 'Confirmed from client reply.'
+          : (isVagueOrUncertain
+            ? 'Client reply is vague or uncertain and still needs clarification.'
+            : 'Reply could not be confirmed automatically — please review.'),
+        isExclusion: false,
+        priority: CATEGORY_PRIORITY[category] || 'Medium',
+        question: status === 'unclear' ? `Please clarify client reply: "${clean}"` : '',
+        userEdited: false,
+      },
+    ];
+  }
+
+  const outcomeStatus = resultItems.every((i) => i.status === 'excluded')
+    ? 'excluded'
+    : resultItems.some((i) => i.status === 'confirmed')
+      ? 'confirmed'
+      : 'unclear';
+
+  return {
+    outcomeStatus,
+    promoteItemId: ctx.linkedItem && outcomeStatus === 'confirmed' && resultItems.length === 1 ? ctx.linkedItem.id : null,
+    promoteStatus: outcomeStatus,
+    newItems: resultItems,
+    replyText: clean,
+    summary:
+      outcomeStatus === 'confirmed'
+        ? 'Applied as Confirmed from client reply.'
+        : outcomeStatus === 'excluded'
+          ? 'Applied as Excluded from client reply.'
+          : 'Reply kept as Unclear (vague, uncertain, or missing details).',
+  };
+}
+
 /**
  * Evaluate the 11 required missing-detail checks against current items and request text.
  * Exported so the store can recompute missing checks whenever the user relabels an item.
@@ -884,6 +1104,19 @@ export function evaluateMissingChecks(rawText, items) {
   const text = String(rawText || '');
 
   return MISSING_CHECKS.map((check) => {
+    const replyResolvedItem = items.find(
+      (i) => i.status === 'confirmed' && i.resolvedCheckId === check.id
+    );
+    if (replyResolvedItem) {
+      return {
+        ...check,
+        status: 'confirmed',
+        evidence: replyResolvedItem.replyText || replyResolvedItem.exactPhrase,
+        evidenceSource: replyResolvedItem.evidenceSource || 'Client reply',
+        reason: `${check.label} confirmed via client reply.`,
+      };
+    }
+
     const confirmedCategoryItem = check.categories.length
       ? items.find((i) => i.status === 'confirmed' && check.categories.includes(i.category))
       : null;
@@ -906,7 +1139,8 @@ export function evaluateMissingChecks(rawText, items) {
         return {
           ...check,
           status: contentItem.status === 'confirmed' ? 'confirmed' : 'unclear',
-          evidence: contentItem.exactPhrase,
+          evidence: contentItem.replyText || contentItem.exactPhrase,
+          evidenceSource: contentItem.evidenceSource || 'Original request',
           reason: contentItem.status === 'confirmed'
             ? 'Content responsibility is stated.'
             : 'Content responsibility is mentioned but unclear.',
@@ -1026,7 +1260,8 @@ export function evaluateMissingChecks(rawText, items) {
       return {
         ...check,
         status: 'confirmed',
-        evidence: confirmedCategoryItem.exactPhrase,
+        evidence: confirmedCategoryItem.replyText || confirmedCategoryItem.exactPhrase,
+        evidenceSource: confirmedCategoryItem.evidenceSource || 'Original request',
         reason: `${check.label} explicitly stated.`,
       };
     }
@@ -1035,7 +1270,8 @@ export function evaluateMissingChecks(rawText, items) {
       return {
         ...check,
         status: 'unclear',
-        evidence: unclearCategoryItem.exactPhrase,
+        evidence: unclearCategoryItem.replyText || unclearCategoryItem.exactPhrase,
+        evidenceSource: unclearCategoryItem.evidenceSource || 'Original request',
         reason: `${check.label} mentioned vaguely or uncertainly.`,
       };
     }

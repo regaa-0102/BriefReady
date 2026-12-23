@@ -66,7 +66,10 @@ export function renderMissingDetails() {
         h('h3', { class: 'item-card-title', text: check.label }),
         h('p', { class: 'item-card-body', text: check.reason }),
         check.evidence
-          ? h('blockquote', { class: 'evidence-quote', text: `Evidence: "${check.evidence}"` })
+          ? h('blockquote', {
+              class: 'evidence-quote',
+              text: `${check.evidenceSource === 'Client reply' ? 'Client reply' : 'Evidence'}: "${check.evidence}"`,
+            })
           : null,
         check.status !== 'confirmed'
           ? h('p', { class: 'item-card-body' }, h('strong', { text: 'Suggested question: ' }), check.question)

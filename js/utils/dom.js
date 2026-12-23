@@ -246,17 +246,32 @@ export function showConfirmDialog({ title, message, confirmLabel = 'Confirm', ca
     }
 
     const previousFocus = document.activeElement;
+    const appShell = document.querySelector('.app-shell');
+    const skipLink = document.querySelector('.skip-link');
+    const prevShellInert = appShell ? appShell.inert : false;
+    const prevSkipInert = skipLink ? skipLink.inert : false;
+
+    if (appShell) appShell.inert = true;
+    if (skipLink) skipLink.inert = true;
+
     clear(root);
     root.hidden = false;
 
     const cleanup = (result) => {
       root.hidden = true;
       clear(root);
+      root.removeEventListener('click', onBackdropClick);
       document.removeEventListener('keydown', onKeyDown);
+      if (appShell) appShell.inert = prevShellInert;
+      if (skipLink) skipLink.inert = prevSkipInert;
       if (previousFocus && typeof previousFocus.focus === 'function') {
         previousFocus.focus();
       }
       resolve(result);
+    };
+
+    const onBackdropClick = (e) => {
+      if (e.target === root) cleanup(false);
     };
 
     const onKeyDown = (event) => {
@@ -292,13 +307,7 @@ export function showConfirmDialog({ title, message, confirmLabel = 'Confirm', ca
       h('div', { class: 'modal-actions' }, cancelBtn, confirmBtn)
     );
 
-    root.addEventListener(
-      'click',
-      (e) => {
-        if (e.target === root) cleanup(false);
-      },
-      { once: true }
-    );
+    root.addEventListener('click', onBackdropClick);
     document.addEventListener('keydown', onKeyDown);
     root.appendChild(card);
     cancelBtn.focus();

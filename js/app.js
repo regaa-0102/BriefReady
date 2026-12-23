@@ -69,11 +69,15 @@ function setDrawerOpen(open) {
   const sidebar = document.getElementById('sidebar');
   const backdrop = document.getElementById('drawer-backdrop');
   const menuBtn = document.getElementById('menu-toggle');
+  const appMain = document.querySelector('.app-main');
+  const skipLink = document.querySelector('.skip-link');
   if (!sidebar || !backdrop || !menuBtn) return;
 
   sidebar.classList.toggle('is-open', open);
   backdrop.hidden = !open;
   menuBtn.setAttribute('aria-expanded', String(open));
+  if (appMain) appMain.inert = open;
+  if (skipLink) skipLink.inert = open;
 
   if (open) {
     lastMenuTrigger = document.activeElement;
@@ -273,6 +277,21 @@ function bindEvents() {
       }
     }
   });
+
+  if (window.matchMedia) {
+    const desktopMq = window.matchMedia('(min-width: 861px)');
+    const onViewportChange = (e) => {
+      if (e.matches) {
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar && sidebar.classList.contains('is-open')) {
+          setDrawerOpen(false);
+        }
+      }
+    };
+    if (typeof desktopMq.addEventListener === 'function') {
+      desktopMq.addEventListener('change', onViewportChange);
+    }
+  }
 
   window.addEventListener('hashchange', () => {
     renderCurrentView();

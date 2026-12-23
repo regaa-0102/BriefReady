@@ -383,7 +383,18 @@
   padding: 1px 4px;
   border-radius: 4px;
   border-bottom: 2px solid transparent;
-  cursor: default;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: filter var(--duration-fast) var(--ease-out);
+}
+
+.hl:hover {
+  filter: brightness(0.95);
+}
+
+.hl:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .hl-confirmed {
@@ -433,6 +444,11 @@
 
 .item-card:hover {
   border-color: var(--border-strong);
+}
+
+.item-card.is-active-target {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px rgba(47, 102, 176, 0.22);
 }
 
 .item-card-header {

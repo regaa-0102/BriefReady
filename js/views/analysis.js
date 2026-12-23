@@ -16,7 +16,7 @@ import { h, icon, renderEmptyState, showToast, statusBadge } from '../utils/dom.
  * Safely build highlighted DOM nodes from rawText using exact span offsets.
  * Priority when spans overlap: vague > excluded > unclear > confirmed.
  */
-function buildHighlightedRequest(rawText, items, vagueWords) {
+function buildHighlightedRequest(rawText, items, vagueWords, onSelectSpan) {
   const container = h('div', { class: 'request-preview', 'aria-label': 'Original client request with highlights' });
   if (!rawText) return container;
 
@@ -30,6 +30,8 @@ function buildHighlightedRequest(rawText, items, vagueWords) {
       spans.push({
         start: item.start,
         end: item.end,
+        targetKind: 'item',
+        targetId: item.id,
         type: item.status === 'excluded' ? 'excluded' : item.status === 'unclear' ? 'unclear' : 'confirmed',
         priority: item.status === 'excluded' ? 3 : item.status === 'unclear' ? 2 : 1,
         label: `${item.status.toUpperCase()} (${item.categoryLabel}): ${item.title}`,
@@ -44,6 +46,8 @@ function buildHighlightedRequest(rawText, items, vagueWords) {
       spans.push({
         start: v.start,
         end: v.end,
+        targetKind: 'vague',
+        targetId: v.id,
         type: 'vague',
         priority: 4,
         label: `VAGUE WORD "${v.term}": ${v.why}`,
@@ -70,8 +74,21 @@ function buildHighlightedRequest(rawText, items, vagueWords) {
       const titleTip = covering.map((c) => c.label).join(' | ');
       const mark = h('mark', {
         class: `hl hl-${top.type}`,
+        role: 'button',
+        tabindex: '0',
         title: titleTip,
+        'aria-label': `${segText}. ${top.label}. Activate to show matching item.`,
         text: segText,
+        onClick: (e) => {
+          e.preventDefault();
+          if (typeof onSelectSpan === 'function') onSelectSpan(top);
+        },
+        onKeyDown: (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (typeof onSelectSpan === 'function') onSelectSpan(top);
+          }
+        },
       });
       container.appendChild(mark);
     }
@@ -107,6 +124,32 @@ export function renderAnalysis() {
   // Two-column layout: original highlighted request on left, results on right
   const layout = h('div', { class: 'grid-analysis' });
 
+  const revealMatchingCard = (span) => {
+    const main = document.getElementById('main-content') || wrapper;
+    const findTarget = () => {
+      const attr = span.targetKind === 'vague' ? 'data-vague-id' : 'data-item-id';
+      for (const el of main.querySelectorAll(`[${attr}]`)) {
+        if (el.getAttribute(attr) === span.targetId) return el;
+      }
+      return null;
+    };
+
+    let target = findTarget();
+    if (!target && span.targetKind === 'item') {
+      setAnalysisFilters({ status: 'all', category: 'all' });
+      target = findTarget();
+    }
+    if (!target) return;
+
+    for (const active of main.querySelectorAll('.item-card.is-active-target')) {
+      active.classList.remove('is-active-target');
+    }
+    target.classList.add('is-active-target');
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+    target.focus({ preventScroll: true });
+  };
+
   // Left panel
   const leftCol = h('div', { class: 'stack-sm' });
   leftCol.appendChild(
@@ -120,11 +163,11 @@ export function renderAnalysis() {
           'div',
           {},
           h('h2', { class: 'card-title', text: 'Original Request' }),
-          h('p', { class: 'card-subtitle', text: 'Hover highlighted phrases to see why they were flagged.' })
+          h('p', { class: 'card-subtitle', text: 'Click, tap, or press Enter on any highlighted phrase to show its matching item.' })
         ),
         h('button', { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => navigate('new-request') }, 'Edit Request')
       ),
-      buildHighlightedRequest(state.rawText, state.items, state.vagueWords),
+      buildHighlightedRequest(state.rawText, state.items, state.vagueWords, revealMatchingCard),
       h(
         'div',
         { class: 'legend-row', 'aria-label': 'Highlight legend' },
@@ -159,7 +202,7 @@ export function renderAnalysis() {
       vagueCard.appendChild(
         h(
           'article',
-          { class: 'item-card' },
+          { class: 'item-card', 'data-vague-id': v.id, tabindex: '-1' },
           h(
             'div',
             { class: 'item-card-header' },
@@ -261,7 +304,7 @@ export function renderAnalysis() {
 }
 
 function renderAnalysisItemCard(item) {
-  const card = h('article', { class: 'item-card' });
+  const card = h('article', { class: 'item-card', 'data-item-id': item.id, tabindex: '-1' });
 
   const renderViewMode = () => {
     while (card.firstChild) card.removeChild(card.firstChild);

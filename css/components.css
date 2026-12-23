@@ -596,6 +596,10 @@
   font-size: 0.86rem;
 }
 
+.notice[hidden] {
+  display: none;
+}
+
 .notice-warning {
   background: var(--status-unclear-bg);
   border-color: var(--status-unclear-border);

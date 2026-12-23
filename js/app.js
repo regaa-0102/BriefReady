@@ -228,7 +228,7 @@ function renderCurrentView({ preserveUI = false } = {}) {
       renderEmptyState({
         iconName: meta.icon,
         title: meta.label,
-        description: 'This view will be added in Phase 4.',
+        description: 'View not found.',
         actionLabel: 'Back to Analysis',
         onAction: () => navigate('analysis'),
       })

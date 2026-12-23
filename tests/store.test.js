@@ -17,6 +17,7 @@ import {
   setShowAllQuestions,
   undoQuestionReply,
   updateBriefSection,
+  updateItemDetails,
   updateItemStatus,
   updateProgressText,
   updateQuestion,
@@ -252,5 +253,23 @@ describe('BriefReady store sync & edit protection', () => {
 
     runAnalysis('Build a college website.');
     assert.equal(getState().showAllQuestions, false);
+  });
+
+  it('keeps unrecognised phrasing Unclear and lets user assign category and label by hand', () => {
+    runAnalysis('Include alumni spotlight wall on launch.');
+    let state = getState();
+    const unrec = state.items.find((i) => i.category === 'unclassified');
+    assert.ok(unrec, 'unrecognised phrasing must be kept as unclassified');
+    assert.equal(unrec.status, 'unclear');
+
+    updateItemDetails(unrec.id, { category: 'features' });
+    updateItemStatus(unrec.id, 'confirmed');
+
+    state = getState();
+    assert.equal(state.items[0].category, 'features');
+    assert.equal(state.items[0].status, 'confirmed');
+    assert.match(state.briefSections.features.value, /alumni spotlight wall/i);
+    assert.ok(state.checklist.some((t) => /alumni spotlight wall/i.test(t.title)));
+    assert.equal(state.missingChecks.find((c) => c.id === 'features').status, 'confirmed');
   });
 });

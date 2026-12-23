@@ -390,6 +390,7 @@ export function analyzeRequest(rawText) {
       end,
       reason,
       isExclusion,
+      wasUnclassified: category === 'unclassified',
       priority: CATEGORY_PRIORITY[category] || 'Medium',
       question:
         status === 'unclear'

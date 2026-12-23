@@ -1,5 +1,5 @@
 import { analyzeRequest, detectContradictions, evaluateClientReply, evaluateMissingChecks } from '../engine/analyzer.js';
-import { CATEGORY_MAP } from '../engine/rules.js';
+import { CATEGORY_MAP, CATEGORY_PRIORITY } from '../engine/rules.js';
 
 const PRIORITY_ORDER = { High: 0, Medium: 1, Low: 2 };
 export const TASK_STATUSES = ['To Do', 'In Progress', 'Done', 'Waiting on Client'];
@@ -564,8 +564,12 @@ export function updateItemDetails(itemId, { title, category, reason }) {
   const cleanTitle = String(title ?? '').trim();
   if (cleanTitle) item.title = cleanTitle;
   if (category && CATEGORY_MAP[category]) {
+    if (item.category === 'unclassified') {
+      item.wasUnclassified = true;
+    }
     item.category = category;
     item.categoryLabel = CATEGORY_MAP[category];
+    item.priority = CATEGORY_PRIORITY[category] || item.priority;
   }
   if (reason !== undefined) item.reason = String(reason).trim();
   item.userEdited = true;

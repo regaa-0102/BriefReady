@@ -406,11 +406,35 @@ function renderAnalysisItemCard(item) {
         )
       );
     }
+    const categorySelect = (item.category === 'unclassified' || item.wasUnclassified)
+      ? h(
+          'select',
+          {
+            class: 'select',
+            style: 'width:auto;padding:0.32rem 0.6rem;font-size:0.8rem;',
+            'aria-label': `Category for ${item.title}`,
+            'data-focus-id': `item-category-${item.id}`,
+            onChange: (e) => {
+              updateItemDetails(item.id, { category: e.target.value });
+              showToast('Category updated. Downstream views synced.', 'success');
+            },
+          },
+          ...CATEGORIES.map((c) => h('option', { value: c.id, text: c.label, selected: item.category === c.id }))
+        )
+      : null;
+
     card.appendChild(
       h(
         'div',
         { class: 'item-card-footer' },
-        h('div', { class: 'btn-group' }, h('span', { class: 'field-hint', text: 'Label:' }), statusSelect),
+        h(
+          'div',
+          { class: 'btn-group' },
+          h('span', { class: 'field-hint', text: 'Label:' }),
+          statusSelect,
+          categorySelect ? h('span', { class: 'field-hint', text: 'Category:' }) : null,
+          categorySelect
+        ),
         h(
           'button',
           {

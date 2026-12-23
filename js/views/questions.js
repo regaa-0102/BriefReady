@@ -4,8 +4,10 @@ import {
   clearEditDraft,
   deleteQuestion,
   formatQuestionsAsText,
+  getActiveRequest,
   getEditDraft,
   getState,
+  sendQuestionsToClient,
   setEditDraft,
   setShowAllQuestions,
   undoQuestionReply,
@@ -48,6 +50,8 @@ export function renderQuestions() {
     h('option', { value: 'Low', text: 'Low' })
   );
 
+  const activeReq = getActiveRequest();
+
   wrapper.appendChild(
     h(
       'form',
@@ -73,15 +77,36 @@ export function renderQuestions() {
         { class: 'meta-row' },
         h('h2', { class: 'card-title', text: 'Add Custom Question' }),
         h(
-          'button',
-          {
-            type: 'button',
-            class: 'btn btn-secondary btn-sm',
-            disabled: state.questions.length === 0,
-            onClick: () => copyText(formatQuestionsAsText(), 'All questions copied.'),
-          },
-          icon('copy', 15),
-          'Copy All Questions'
+          'div',
+          { class: 'btn-group' },
+          activeReq
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn-primary btn-sm',
+                  disabled: state.questions.length === 0,
+                  'data-focus-id': 'send-questions-to-client',
+                  onClick: () => {
+                    sendQuestionsToClient(activeReq.id);
+                    showToast(`Questions shared with ${activeReq.clientEmail} (demo simulation, no real email sent).`, 'success');
+                  },
+                },
+                icon('arrowRight', 14),
+                activeReq.sentQuestionsToClient ? 'Questions Sent (Update Client)' : 'Send Questions to Client'
+              )
+            : null,
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn-secondary btn-sm',
+              disabled: state.questions.length === 0,
+              onClick: () => copyText(formatQuestionsAsText(), 'All questions copied.'),
+            },
+            icon('copy', 15),
+            'Copy All Questions'
+          )
         )
       ),
       h(

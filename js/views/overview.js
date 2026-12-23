@@ -1,4 +1,4 @@
-import { formatFullReportAsText, getClarityScore, getCounts, getState } from '../state/store.js';
+import { formatFullReportAsText, getActiveRequest, getClarityScore, getCounts, getCurrentUser, getState } from '../state/store.js';
 import { navigate } from '../router.js';
 import { h, icon, renderEmptyState } from '../utils/dom.js';
 import { downloadTxt } from '../utils/export.js';
@@ -8,14 +8,17 @@ export function renderOverview() {
   const wrapper = h('div', { class: 'stack view-enter' });
 
   if (!state.analyzed) {
+    const user = getCurrentUser();
+    const isFreelancer = user?.role === 'freelancer';
     wrapper.appendChild(
       renderEmptyState({
         iconName: 'analysis',
-        title: 'Ready to review a client request',
-        description:
-          'Paste a short or unclear client request to see what is Confirmed, Unclear, and Missing, and turn it into a clear brief, checklist, client questions, and progress update. Everything stays in your browser memory.',
-        actionLabel: 'Start Analysis',
-        onAction: () => navigate('new-request'),
+        title: isFreelancer ? 'No active request selected' : 'Ready to review a client request',
+        description: isFreelancer
+          ? 'Accept a client request from the Common Pool on Pool & Projects, or paste a request on New Request.'
+          : 'Paste a short or unclear client request to see what is Confirmed, Unclear, and Missing, and turn it into a clear brief, checklist, client questions, and progress update. Everything stays in your browser memory.',
+        actionLabel: isFreelancer ? 'Open Pool & Projects' : 'Start Analysis',
+        onAction: () => navigate(isFreelancer ? 'freelancer-dashboard' : 'new-request'),
       })
     );
 

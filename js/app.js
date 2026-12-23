@@ -9,6 +9,13 @@ import {
 import { getCounts, getCurrentUser, getState, hasUnsavedWork, signOut, subscribe } from './state/store.js';
 import { clear, h, icon, renderEmptyState, showToast } from './utils/dom.js';
 import { renderClientLogin, renderFreelancerLogin, renderLanding } from './views/auth.js';
+import {
+  renderClientBrief,
+  renderClientDashboard,
+  renderClientQuestions,
+  renderClientUpdates,
+} from './views/clientDashboard.js';
+import { renderFreelancerDashboard } from './views/freelancerDashboard.js';
 import { renderOverview } from './views/overview.js';
 import { renderNewRequest } from './views/newRequest.js';
 import { renderAnalysis } from './views/analysis.js';
@@ -27,26 +34,15 @@ let currentTheme = window.matchMedia && window.matchMedia('(prefers-color-scheme
 let currentRoute = getRouteFromHash();
 let lastMenuTrigger = null;
 
-const renderDemoPlaceholder = (title, desc) => () =>
-  h(
-    'div',
-    { class: 'stack view-enter' },
-    renderEmptyState({
-      iconName: 'overview',
-      title,
-      description: desc,
-    })
-  );
-
 const VIEW_RENDERERS = {
   landing: renderLanding,
   'client-login': renderClientLogin,
   'freelancer-login': renderFreelancerLogin,
-  'client-dashboard': renderDemoPlaceholder('Client Dashboard', 'Client pool submission and project view.'),
-  'client-brief': renderDemoPlaceholder('Project Brief', 'Read-only client brief.'),
-  'client-questions': renderDemoPlaceholder('Questions & Replies', 'Answer freelancer questions.'),
-  'client-updates': renderDemoPlaceholder('Progress Updates', 'View updates sent by freelancer.'),
-  'freelancer-dashboard': renderDemoPlaceholder('Pool & Projects', 'Accept requests from the common pool.'),
+  'client-dashboard': renderClientDashboard,
+  'client-brief': renderClientBrief,
+  'client-questions': renderClientQuestions,
+  'client-updates': renderClientUpdates,
+  'freelancer-dashboard': renderFreelancerDashboard,
   overview: renderOverview,
   'new-request': renderNewRequest,
   analysis: renderAnalysis,

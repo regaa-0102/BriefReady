@@ -1,6 +1,6 @@
-import { getState, resetProgressUpdate, updateProgressText } from '../state/store.js';
+import { getActiveRequest, getState, resetProgressUpdate, sendUpdateToClient, updateProgressText } from '../state/store.js';
 import { navigate } from '../router.js';
-import { h, icon, renderEmptyState } from '../utils/dom.js';
+import { h, icon, renderEmptyState, showToast } from '../utils/dom.js';
 import { copyText } from '../utils/export.js';
 
 export function renderProgressUpdate() {
@@ -20,6 +20,7 @@ export function renderProgressUpdate() {
     return wrapper;
   }
 
+  const activeReq = getActiveRequest();
   const done = state.checklist.filter((t) => t.status === 'Done').length;
   const inProgress = state.checklist.filter((t) => t.status === 'In Progress').length;
   const waiting = state.checklist.filter((t) => t.status === 'Waiting on Client').length;
@@ -97,12 +98,28 @@ export function renderProgressUpdate() {
             'button',
             {
               type: 'button',
-              class: 'btn btn-primary btn-sm',
+              class: 'btn btn-secondary btn-sm',
               onClick: () => copyText(area.value, 'Progress update copied.'),
             },
             icon('copy', 15),
             'Copy Update'
-          )
+          ),
+          activeReq
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn-primary btn-sm',
+                  'data-focus-id': 'send-update-to-client',
+                  onClick: () => {
+                    sendUpdateToClient(activeReq.id);
+                    showToast(`Update shared with ${activeReq.clientEmail} (demo simulation, no real email sent).`, 'success');
+                  },
+                },
+                icon('arrowRight', 14),
+                `Send Update to Client (${activeReq.sentUpdatesToClient.length})`
+              )
+            : null
         )
       ),
       isOutOfSync

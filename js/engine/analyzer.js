@@ -712,6 +712,7 @@ export function analyzeRequest(rawText) {
 
   const missingChecks = evaluateMissingChecks(text, rawItems);
   const missingItems = missingChecks.filter((c) => c.status === 'missing');
+  const contradictions = detectContradictions(rawItems);
 
   return {
     rawText: text,
@@ -719,14 +720,160 @@ export function analyzeRequest(rawText) {
     vagueWords,
     missingChecks,
     missingItems,
+    contradictions,
     counts: {
       confirmed: rawItems.filter((i) => i.status === 'confirmed').length,
       unclear: rawItems.filter((i) => i.status === 'unclear').length,
       missing: missingItems.length,
       excluded: rawItems.filter((i) => i.status === 'excluded').length,
       vagueWords: vagueWords.length,
+      contradictions: contradictions.length,
     },
   };
+}
+
+const CONTRADICTION_CONCEPTS = [
+  { id: 'login', label: 'login / authentication', pattern: /\b(?:login|log[\s-]?in|sign[\s-]?in|authentication|auth)\b/i },
+  { id: 'registration', label: 'registration / sign-up', pattern: /\b(?:student\s+registration|user\s+registration|registration|sign[\s-]?up|register)\b/i },
+  { id: 'payments', label: 'payments', pattern: /\b(?:payment\s+gateway|online\s+payments?|payments?|checkout)\b/i },
+  { id: 'search', label: 'search', pattern: /\b(?:search(?:\s+bar|\s+filters?|\s+functionality)?)\b/i },
+  { id: 'blog', label: 'blog', pattern: /\b(?:blog(?:\s+section|\s+management)?)\b/i },
+  { id: 'mobile-app', label: 'mobile app', pattern: /\b(?:mobile\s+app(?:lication)?|ios\s+app|android\s+app)\b/i },
+  { id: 'wireframes', label: 'wireframes', pattern: /\b(?:wireframes?)\b/i },
+  { id: 'dark-mode', label: 'dark mode', pattern: /\bdark\s+mode\b/i },
+];
+
+function getBudgetSignature(phrase) {
+  const text = String(phrase || '');
+  if (!/\d/.test(text)) return '';
+  let currency = 'UNSPECIFIED';
+  if (/₹|\b(?:inr|rs\.?|rupees?)\b/i.test(text)) currency = 'INR';
+  else if (/\$|\b(?:usd|dollars?)\b/i.test(text)) currency = 'USD';
+  else if (/£|\b(?:gbp|pounds?)\b/i.test(text)) currency = 'GBP';
+  else if (/€|\b(?:eur|euros?)\b/i.test(text)) currency = 'EUR';
+
+  const amounts = [];
+  const amtRegex = /(\d[\d,]*(?:\.\d{1,2})?)\s*(k|m|lakhs?|lacs?|crores?|cr)?/gi;
+  let m;
+  while ((m = amtRegex.exec(text)) !== null) {
+    const base = Number(m[1].replace(/,/g, ''));
+    if (Number.isNaN(base)) continue;
+    const scale = (m[2] || '').toLowerCase();
+    let mult = 1;
+    if (scale === 'k') mult = 1e3;
+    else if (scale === 'm') mult = 1e6;
+    else if (scale.startsWith('lac') || scale.startsWith('lakh')) mult = 1e5;
+    else if (scale === 'cr' || scale.startsWith('crore')) mult = 1e7;
+    amounts.push(base * mult);
+  }
+  if (!amounts.length) return '';
+  return `${currency}:${amounts.join('-')}`;
+}
+
+function getDeadlineSignature(item) {
+  if (/^Timing hint:/i.test(item.title || '')) return '';
+  return String(item.exactPhrase || '')
+    .toLowerCase()
+    .replace(/^(?:by|before|on|until|due(?:\s+on|\s+by)?|deadline(?:\s+is|\s+of|:)?|launch(?:ing)?(?:\s+on|\s+by)?|deliver(?:ed|y)?(?:\s+on|\s+by)?|complete(?:d)?(?:\s+on|\s+by)?|finish(?:ed)?(?:\s+on|\s+by)?|ready(?:\s+on|\s+by)?|go[\s-]live(?:\s+on|\s+by)?|target\s+date(?:\s+is|:)?)\s*(?:the\s+)?/i, '')
+    .replace(/[.,;!?]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Detect contradictions across extracted items without picking a winner.
+ */
+export function detectContradictions(items) {
+  const list = Array.isArray(items) ? items : [];
+  const contradictions = [];
+  const seenPairs = new Set();
+
+  const addConflict = ({ type, label, itemA, itemB, question }) => {
+    const pairKey = [type, itemA.id, itemB.id].sort().join('|');
+    if (seenPairs.has(pairKey)) return;
+    seenPairs.add(pairKey);
+    contradictions.push({
+      id: `contradiction-${contradictions.length + 1}`,
+      type,
+      label,
+      phraseA: itemA.exactPhrase,
+      phraseB: itemB.exactPhrase,
+      itemIdA: itemA.id,
+      itemIdB: itemB.id,
+      question,
+    });
+  };
+
+  // 1. Scope inclusion vs exclusion conflicts (e.g. "no login needed" vs "sign in")
+  const excludedItems = list.filter((i) => i.status === 'excluded' || i.isExclusion);
+  const activeItems = list.filter((i) => i.status === 'confirmed' || i.status === 'unclear');
+
+  for (const excl of excludedItems) {
+    const exclText = `${excl.title} ${excl.exactPhrase}`;
+    for (const incl of activeItems) {
+      const inclText = `${incl.title} ${incl.exactPhrase}`;
+      let matchedConcept = CONTRADICTION_CONCEPTS.find(
+        (c) => c.pattern.test(exclText) && c.pattern.test(inclText)
+      );
+      if (!matchedConcept && incl.title) {
+        const cleanTitle = incl.title.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (cleanTitle.length >= 3 && new RegExp(`\\b${cleanTitle}\\b`, 'i').test(excl.exactPhrase)) {
+          matchedConcept = { id: incl.title.toLowerCase(), label: incl.title };
+        }
+      }
+      if (matchedConcept) {
+        addConflict({
+          type: 'scope',
+          label: `Conflicting ${matchedConcept.label} requirement`,
+          itemA: excl,
+          itemB: incl,
+          question: `Conflicting statements were found for ${matchedConcept.label}: "${excl.exactPhrase}" vs "${incl.exactPhrase}". Which requirement should be followed?`,
+        });
+      }
+    }
+  }
+
+  // 2. Two different budgets
+  const budgetItems = activeItems.filter((i) => i.category === 'budget');
+  const seenBudgetSigs = new Map();
+  for (const b of budgetItems) {
+    const sig = getBudgetSignature(b.exactPhrase);
+    if (!sig) continue;
+    for (const [prevSig, prevItem] of seenBudgetSigs.entries()) {
+      if (prevSig !== sig) {
+        addConflict({
+          type: 'budget',
+          label: 'Conflicting budget figures',
+          itemA: prevItem,
+          itemB: b,
+          question: `Two different budgets were stated: "${prevItem.exactPhrase}" vs "${b.exactPhrase}". Which approved budget applies?`,
+        });
+      }
+    }
+    if (!seenBudgetSigs.has(sig)) seenBudgetSigs.set(sig, b);
+  }
+
+  // 3. Two different deadlines
+  const deadlineItems = activeItems.filter((i) => i.category === 'deadlines');
+  const seenDeadlineSigs = new Map();
+  for (const d of deadlineItems) {
+    const sig = getDeadlineSignature(d);
+    if (!sig) continue;
+    for (const [prevSig, prevItem] of seenDeadlineSigs.entries()) {
+      if (prevSig !== sig && !prevSig.includes(sig) && !sig.includes(prevSig)) {
+        addConflict({
+          type: 'deadline',
+          label: 'Conflicting deadlines',
+          itemA: prevItem,
+          itemB: d,
+          question: `Two different deadlines were stated: "${prevItem.exactPhrase}" vs "${d.exactPhrase}". Which target deadline should be used?`,
+        });
+      }
+    }
+    if (!seenDeadlineSigs.has(sig)) seenDeadlineSigs.set(sig, d);
+  }
+
+  return contradictions;
 }
 
 /**

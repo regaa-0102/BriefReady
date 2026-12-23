@@ -217,6 +217,42 @@ export function renderAnalysis() {
   }
   leftCol.appendChild(vagueCard);
 
+  if (state.contradictions && state.contradictions.length > 0) {
+    const conflictCard = h(
+      'section',
+      { class: 'card stack-sm' },
+      h(
+        'div',
+        { class: 'card-header' },
+        h(
+          'div',
+          {},
+          h('h2', { class: 'card-title', text: `Contradictions (${state.contradictions.length})` }),
+          h('p', { class: 'card-subtitle', text: 'Conflicting statements are flagged for client clarification without choosing a winner.' })
+        ),
+        h('button', { type: 'button', class: 'btn btn-secondary btn-sm', onClick: () => navigate('questions') }, 'Open Questions', icon('arrowRight', 14))
+      )
+    );
+    for (const c of state.contradictions) {
+      conflictCard.appendChild(
+        h(
+          'article',
+          { class: 'item-card' },
+          h(
+            'div',
+            { class: 'item-card-header' },
+            statusBadge('missing', 'Conflict'),
+            h('span', { class: 'badge badge-neutral', text: c.label })
+          ),
+          h('blockquote', { class: 'evidence-quote', text: `Statement A: "${c.phraseA}"` }),
+          h('blockquote', { class: 'evidence-quote', text: `Statement B: "${c.phraseB}"` }),
+          h('p', { class: 'item-card-body' }, h('strong', { text: 'Question added: ' }), c.question)
+        )
+      );
+    }
+    leftCol.appendChild(conflictCard);
+  }
+
   // Right panel: filterable extracted items
   const rightCol = h('section', { class: 'card stack-sm' });
 

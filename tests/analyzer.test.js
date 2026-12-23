@@ -200,6 +200,30 @@ describe('BriefReady analysis engine', () => {
     assert.ok(result.items.some((i) => i.category === 'technologies' && /Next\.js/i.test(i.exactPhrase)));
   });
 
+  it('detects contradictions across login, budgets, and deadlines without choosing a winner', () => {
+    const loginConflict = analyzeRequest('No login needed. Users can sign in with their email.');
+    assert.ok(loginConflict.contradictions.some((c) => c.type === 'scope'));
+    const scopeConflict = loginConflict.contradictions.find((c) => c.type === 'scope');
+    assert.match(scopeConflict.phraseA, /no login needed/i);
+    assert.match(scopeConflict.phraseB, /sign in/i);
+    assert.ok(loginConflict.items.some((i) => i.status === 'excluded' && /login/i.test(i.exactPhrase)));
+    assert.ok(loginConflict.items.some((i) => i.status === 'confirmed' && /sign in/i.test(i.exactPhrase)));
+
+    const budgetConflict = analyzeRequest('Budget is ₹50,000. Also budget is ₹80,000.');
+    const bConflict = budgetConflict.contradictions.find((c) => c.type === 'budget');
+    assert.ok(bConflict, 'should flag two different budgets');
+    assert.match(bConflict.phraseA, /50,000/);
+    assert.match(bConflict.phraseB, /80,000/);
+    assert.equal(budgetConflict.items.filter((i) => i.category === 'budget' && i.status === 'confirmed').length, 2, 'must keep both budget items without choosing one');
+
+    const deadlineConflict = analyzeRequest('Launch by 25 December. Delivery on 15 January.');
+    const dConflict = deadlineConflict.contradictions.find((c) => c.type === 'deadline');
+    assert.ok(dConflict, 'should flag two different deadlines');
+    assert.match(dConflict.phraseA, /25 December/i);
+    assert.match(dConflict.phraseB, /15 January/i);
+    assert.equal(deadlineConflict.items.filter((i) => i.category === 'deadlines' && i.status === 'confirmed').length, 2, 'must keep both deadlines without choosing one');
+  });
+
   it('marks budgets without a written currency as Unclear and asks whether they are in rupees', () => {
     for (const input of ['Budget is 5000.', 'budget: 10k']) {
       const result = analyzeRequest(input);

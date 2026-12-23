@@ -166,7 +166,7 @@ export function renderOverview() {
           h('h2', { class: 'card-title', text: 'Active Request Summary' }),
           h('p', {
             class: 'card-subtitle',
-            text: `${state.rawText.length} characters analysed · ${counts.excluded} exclusion${counts.excluded === 1 ? '' : 's'} detected.`,
+            text: `${state.rawText.length} characters analysed · ${counts.excluded} exclusion${counts.excluded === 1 ? '' : 's'} detected${counts.contradictions ? ` · ${counts.contradictions} contradiction${counts.contradictions === 1 ? '' : 's'} flagged` : ''}.`,
           })
         ),
         h(

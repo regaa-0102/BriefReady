@@ -1,4 +1,4 @@
-import { analyzeRequest, evaluateMissingChecks } from '../engine/analyzer.js';
+import { analyzeRequest, detectContradictions, evaluateMissingChecks } from '../engine/analyzer.js';
 import { CATEGORY_MAP } from '../engine/rules.js';
 
 const PRIORITY_ORDER = { High: 0, Medium: 1, Low: 2 };
@@ -117,6 +117,7 @@ function createInitialState() {
     items: [],
     vagueWords: [],
     missingChecks: [],
+    contradictions: [],
     briefSections: Object.fromEntries(
       BRIEF_SECTIONS.map((s) => [s.id, { value: 'To be confirmed', autoValue: 'To be confirmed', userEdited: false }])
     ),
@@ -165,6 +166,10 @@ function logActivity(message) {
 
 function recomputeMissingChecks() {
   state.missingChecks = evaluateMissingChecks(state.rawText, state.items);
+}
+
+function recomputeContradictions() {
+  state.contradictions = detectContradictions(state.items);
 }
 
 function syncBriefFromItems() {
@@ -259,6 +264,17 @@ function buildGeneratedQuestions() {
       text: v.question,
       reason: v.why,
       evidence: v.exactPhrase,
+    });
+  }
+
+  for (const c of state.contradictions) {
+    candidates.push({
+      sourceKey: `contradiction:${c.type}:${[c.itemIdA, c.itemIdB].sort().join(':')}`,
+      sourceType: 'Contradiction',
+      priority: 'High',
+      text: c.question,
+      reason: `${c.label}: "${c.phraseA}" vs "${c.phraseB}"`,
+      evidence: `"${c.phraseA}" vs "${c.phraseB}"`,
     });
   }
 
@@ -383,6 +399,7 @@ export function getCounts() {
       missing: 0,
       excluded: 0,
       vagueWords: 0,
+      contradictions: 0,
       openQuestions: 0,
       tasksTotal: 0,
       tasksDone: 0,
@@ -398,6 +415,7 @@ export function getCounts() {
     missing,
     excluded,
     vagueWords: state.vagueWords.length,
+    contradictions: state.contradictions.length,
     openQuestions: state.questions.length,
     tasksTotal: state.checklist.length,
     tasksDone: state.checklist.filter((t) => t.status === 'Done').length,
@@ -442,6 +460,7 @@ export function runAnalysis(text) {
   state.items = result.items;
   state.vagueWords = result.vagueWords;
   state.missingChecks = result.missingChecks;
+  state.contradictions = result.contradictions;
   state.analysisFilter = 'all';
   state.analysisCategoryFilter = 'all';
 
@@ -491,6 +510,7 @@ export function updateItemStatus(itemId, newStatus) {
   state.hasUserEdits = true;
 
   recomputeMissingChecks();
+  recomputeContradictions();
   syncBriefFromItems();
   syncChecklistFromItems();
   syncQuestionsFromAnalysis();
@@ -515,6 +535,7 @@ export function updateItemDetails(itemId, { title, category, reason }) {
   state.hasUserEdits = true;
 
   recomputeMissingChecks();
+  recomputeContradictions();
   syncBriefFromItems();
   syncChecklistFromItems();
   syncQuestionsFromAnalysis();

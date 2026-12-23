@@ -34,6 +34,7 @@ describe('BriefReady store sync & edit protection', () => {
       missing: 0,
       excluded: 0,
       vagueWords: 0,
+      contradictions: 0,
       openQuestions: 0,
       tasksTotal: 0,
       tasksDone: 0,
@@ -170,5 +171,16 @@ describe('BriefReady store sync & edit protection', () => {
     addTask({ title: 'Send kickoff agenda', owner: 'Team', status: 'To Do' });
     assert.equal(hasUnsavedWork(), true);
     assert.equal(getState().checklist.length, 1);
+  });
+
+  it('adds High-priority client questions for detected contradictions', () => {
+    runAnalysis('No login needed. Users can sign in with email.');
+    const state = getState();
+    assert.equal(getCounts().contradictions, 1);
+    const conflictQ = state.questions.find((q) => q.sourceType === 'Contradiction');
+    assert.ok(conflictQ, 'should generate a Contradiction question');
+    assert.equal(conflictQ.priority, 'High');
+    assert.match(conflictQ.text, /no login needed/i);
+    assert.match(conflictQ.text, /sign in/i);
   });
 });

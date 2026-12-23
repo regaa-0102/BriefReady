@@ -430,6 +430,28 @@ export function getCounts() {
   };
 }
 
+export function getClarityScore() {
+  if (!state.analyzed) {
+    return { settled: 0, total: 12, pct: 0, decisions: [] };
+  }
+  const decisions = [
+    {
+      id: 'projectType',
+      label: 'Project Type',
+      settled: state.items.some((i) => i.category === 'projectType' && i.status === 'confirmed'),
+    },
+    ...state.missingChecks.map((check) => ({
+      id: check.id,
+      label: check.label,
+      settled: check.status === 'confirmed',
+    })),
+  ];
+  const settled = decisions.filter((d) => d.settled).length;
+  const total = decisions.length;
+  const pct = total > 0 ? Math.round((settled / total) * 100) : 0;
+  return { settled, total, pct, decisions };
+}
+
 export function getEditDraft(scope, id) {
   return state.editDrafts[scope]?.[id] || null;
 }

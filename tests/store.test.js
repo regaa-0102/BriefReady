@@ -7,6 +7,7 @@ import {
   clearAll,
   formatBriefAsText,
   formatQuestionsAsText,
+  getClarityScore,
   getCounts,
   getState,
   hasUnsavedWork,
@@ -219,5 +220,24 @@ describe('BriefReady store sync & edit protection', () => {
     assert.equal(state.missingChecks.find((c) => c.id === 'pages').status, 'missing');
     assert.equal(state.briefSections.deliverables.value, 'To be confirmed');
     assert.equal(state.briefSections.features.value, 'My hand-edited features note.');
+  });
+
+  it('computes Clarity Score counting only Confirmed important decisions', () => {
+    assert.deepEqual(getClarityScore(), { settled: 0, total: 12, pct: 0, decisions: [] });
+
+    runAnalysis('Build a modern website quickly.');
+    // Only Project Type ("website") is Confirmed; all 11 checks are Unclear/Missing
+    let score = getClarityScore();
+    assert.equal(score.total, 12);
+    assert.equal(score.settled, 1);
+    assert.equal(score.decisions.find((d) => d.id === 'projectType').settled, true);
+    assert.equal(score.decisions.find((d) => d.id === 'budget').settled, false);
+
+    // Confirming Pages via reply increases settled count to 2
+    const pagesQ = getState().questions.find((q) => q.sourceKey === 'missing:pages');
+    applyQuestionReply(pagesQ.id, '5');
+    score = getClarityScore();
+    assert.equal(score.settled, 2);
+    assert.equal(score.decisions.find((d) => d.id === 'pages').settled, true);
   });
 });

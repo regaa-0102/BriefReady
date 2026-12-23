@@ -1,4 +1,4 @@
-import { getCounts, getState } from '../state/store.js';
+import { getClarityScore, getCounts, getState } from '../state/store.js';
 import { navigate } from '../router.js';
 import { h, icon, renderEmptyState } from '../utils/dom.js';
 
@@ -56,6 +56,7 @@ export function renderOverview() {
   }
 
   const counts = getCounts();
+  const clarity = getClarityScore();
   const pct = counts.tasksTotal > 0 ? Math.round((counts.tasksDone / counts.tasksTotal) * 100) : 0;
 
   // KPI grid
@@ -68,6 +69,56 @@ export function renderOverview() {
     kpiCard('Open Questions', counts.openQuestions, 'Sorted High / Medium / Low', 'is-accent', () => navigate('questions'))
   );
   wrapper.appendChild(kpiGrid);
+
+  // Clarity Score card
+  wrapper.appendChild(
+    h(
+      'section',
+      { class: 'card stack-sm', 'aria-label': 'Clarity Score' },
+      h(
+        'div',
+        { class: 'card-header' },
+        h(
+          'div',
+          {},
+          h('h2', { class: 'card-title', text: 'Clarity Score' }),
+          h('p', {
+            class: 'card-subtitle',
+            text: `${clarity.settled} of ${clarity.total} important decisions settled (Confirmed only)`,
+          })
+        ),
+        h('span', { class: 'badge badge-confirmed', text: `${clarity.pct}%` })
+      ),
+      h(
+        'div',
+        {
+          class: 'progress-track',
+          role: 'progressbar',
+          'aria-valuenow': String(clarity.pct),
+          'aria-valuemin': '0',
+          'aria-valuemax': '100',
+          'aria-label': 'Clarity Score progress',
+        },
+        (() => {
+          const fill = h('div', { class: 'progress-fill' });
+          fill.style.width = `${clarity.pct}%`;
+          return fill;
+        })()
+      ),
+      h(
+        'div',
+        { class: 'legend-row', 'aria-label': 'Counted important decisions' },
+        ...clarity.decisions.map((d) =>
+          h(
+            'span',
+            { class: `badge ${d.settled ? 'badge-confirmed' : 'badge-neutral'}` },
+            icon(d.settled ? 'check' : 'alert', 12),
+            d.label
+          )
+        )
+      )
+    )
+  );
 
   // Two column section: checklist progress + session activity
   const middle = h('div', { class: 'grid-2' });

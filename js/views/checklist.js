@@ -312,7 +312,7 @@ function renderTaskCard(task) {
       ...TASK_STATUSES.map((s) => h('option', { value: s, text: s, selected: draft.status === s }))
     );
 
-    card.appendChild(
+    card.append(
       h(
         'div',
         { class: 'grid-2' },

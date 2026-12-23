@@ -402,7 +402,7 @@ function renderAnalysisItemCard(item) {
       onInput: (e) => updateEditDraft('analysis', item.id, { reason: e.target.value }),
     });
 
-    card.appendChild(
+    card.append(
       h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Item Title' }), titleInput),
       h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Category' }), catSelect),
       h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Explanation / Note' }), reasonInput),

@@ -250,7 +250,7 @@ function renderQuestionCard(q) {
       h('option', { value: 'Low', text: 'Low', selected: draft.priority === 'Low' })
     );
 
-    card.appendChild(
+    card.append(
       h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Question' }), textArea),
       h('div', { class: 'field' }, h('label', { class: 'field-label', text: 'Priority' }), pSelect),
       h(

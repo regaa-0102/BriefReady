@@ -14,7 +14,7 @@ const ROUTE_IDS = new Set(ROUTES.map((r) => r.id));
 
 export function getRouteFromHash() {
   const raw = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
-  return ROUTE_IDS.has(raw) ? raw : 'overview';
+  return raw || 'overview';
 }
 
 export function navigate(routeId) {
@@ -25,5 +25,12 @@ export function navigate(routeId) {
 }
 
 export function getRouteMeta(routeId) {
-  return ROUTES.find((r) => r.id === routeId) || ROUTES[0];
+  return (
+    ROUTES.find((r) => r.id === routeId) || {
+      id: routeId,
+      label: 'Not Found',
+      icon: 'alert',
+      subtitle: 'The requested view does not exist.',
+    }
+  );
 }

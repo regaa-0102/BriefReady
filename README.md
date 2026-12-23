@@ -44,11 +44,11 @@ python -m http.server 8080
 ```
 Then open `http://localhost:8080` in your browser.
 
-### Option 2: Run the Analysis Engine Tests
+### Option 2: Run All Tests
 Requires Node.js 18+ (uses the built-in test runner, zero npm installs):
 
 ```bash
-node --test tests/analyzer.test.js
+node --test
 ```
 
 ### Option 3: Deploy on Vercel

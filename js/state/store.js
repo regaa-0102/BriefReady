@@ -338,11 +338,18 @@ function syncQuestionsFromAnalysis() {
   state.questions = kept;
 }
 
+function questionSeqNum(id) {
+  const m = String(id || '').match(/(\d+)$/);
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+}
+
 function sortQuestions(list) {
   list.sort((a, b) => {
     const pDiff = (PRIORITY_ORDER[a.priority] ?? 1) - (PRIORITY_ORDER[b.priority] ?? 1);
     if (pDiff !== 0) return pDiff;
-    return a.id.localeCompare(b.id);
+    const nDiff = questionSeqNum(a.id) - questionSeqNum(b.id);
+    if (nDiff !== 0) return nDiff;
+    return String(a.id).localeCompare(String(b.id));
   });
 }
 

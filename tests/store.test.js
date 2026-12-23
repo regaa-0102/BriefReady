@@ -146,6 +146,25 @@ describe('BriefReady store sync & edit protection', () => {
     assert.match(formatted, /\[Low\]/);
   });
 
+  it('sorts questions numerically within each priority (q-2 before q-10)', () => {
+    runAnalysis('Build a modern website quickly.');
+    // Add enough Medium questions so sequence IDs cross 10+
+    for (let i = 0; i < 10; i += 1) {
+      addQuestion({ text: `Extra clarification question ${i + 1}?`, priority: 'Medium' });
+    }
+    const mediumIds = getState()
+      .questions
+      .filter((q) => q.priority === 'Medium')
+      .map((q) => q.id);
+
+    assert.ok(mediumIds.length >= 4, 'expected multiple Medium questions');
+    const nums = mediumIds.map((id) => Number(id.match(/(\d+)$/)[1]));
+    assert.ok(nums.some((n) => n >= 10), `expected IDs >= 10, got ${mediumIds.join(', ')}`);
+    for (let i = 1; i < nums.length; i += 1) {
+      assert.ok(nums[i - 1] < nums[i], `expected ascending numeric IDs, got ${mediumIds.join(', ')}`);
+    }
+  });
+
   it('supports adding custom tasks and tracks unsaved work', () => {
     assert.equal(hasUnsavedWork(), false);
     addTask({ title: 'Send kickoff agenda', owner: 'Team', status: 'To Do' });

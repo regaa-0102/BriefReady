@@ -167,6 +167,20 @@ describe('BriefReady analysis engine', () => {
     assert.match(excluded.exactPhrase, /signup/i);
   });
 
+  it('records negated project types and deliverables as excluded', () => {
+    const input = 'Build a website not a mobile app. No mobile app. Without wireframes.';
+    const result = analyzeRequest(input);
+
+    assert.ok(result.items.some((i) => i.category === 'projectType' && i.status === 'confirmed' && /website/i.test(i.exactPhrase)));
+    assert.ok(!result.items.some((i) => i.status === 'confirmed' && /mobile app|wireframes/i.test(i.exactPhrase)));
+
+    const excludedMobile = result.items.filter((i) => i.status === 'excluded' && i.isExclusion && /mobile app/i.test(i.exactPhrase));
+    assert.equal(excludedMobile.length, 2, 'both inline and standalone negated project types must be excluded');
+
+    const excludedWireframes = result.items.find((i) => i.status === 'excluded' && i.isExclusion && /wireframes/i.test(i.exactPhrase));
+    assert.ok(excludedWireframes, 'negated deliverable must be excluded');
+  });
+
   it('flags all 9 required vague words', () => {
     const input = 'Make it modern, simple, attractive, quickly, ASAP, user-friendly, professional, high quality, and easy to use.';
     const result = analyzeRequest(input);

@@ -166,14 +166,31 @@ function dedupeOverlappingMatches(matches) {
  * Determine if a specific matched phrase inside a clause is directly negated.
  */
 function isMatchNegated(clauseText, localStart) {
-  const prefix = clauseText.slice(Math.max(0, localStart - 36), localStart);
-  if (/\b(?:no|not|without|don'?t\s+(?:need|want|include|add)|do\s+not\s+(?:need|want|include|add)|exclude|excluding|skip|omit|avoid|no\s+need\s+for)\s+(?:a\s+|an\s+|the\s+|any\s+)?$/i.test(prefix)) {
+  const prefix = clauseText.slice(Math.max(0, localStart - 40), localStart);
+  if (/\b(?:no|not|without|don'?t\s+(?:need|want|include|add|build|create|make|develop)|do\s+not\s+(?:need|want|include|add|build|create|make|develop)|exclude|excluding|skip|omit|avoid|no\s+need\s+for)\s+(?:a\s+|an\s+|the\s+|any\s+)?$/i.test(prefix)) {
     return true;
   }
   if (/^\s*(?:no|not|without|exclude|skip|omit|avoid)\b/i.test(clauseText) && NEGATION_PATTERN.test(clauseText)) {
     return true;
   }
   return false;
+}
+
+function getNegatedSpan(clause, m) {
+  const localStart = m.start - clause.start;
+  const prefixStart = Math.max(0, localStart - 40);
+  const prefix = clause.text.slice(prefixStart, localStart);
+  const negMatch = prefix.match(/\b(?:no\s+need\s+for|don'?t\s+(?:need|want|include|add|build|create|make|develop)|do\s+not\s+(?:need|want|include|add|build|create|make|develop)|no|not|without|exclude|excluding|skip|omit|avoid)\s+(?:a\s+|an\s+|the\s+|any\s+)?$/i);
+  if (negMatch) {
+    const start = clause.start + prefixStart + negMatch.index;
+    const end = m.end;
+    return {
+      exactPhrase: clause.text.slice(start - clause.start, end - clause.start),
+      start,
+      end,
+    };
+  }
+  return { exactPhrase: clause.text, start: clause.start, end: clause.end };
 }
 
 /**
@@ -481,7 +498,21 @@ export function analyzeRequest(rawText) {
       const projectMatches = findMatchesInClause(clause, PROJECT_TYPE_PATTERNS);
       for (const m of projectMatches) {
         const localStart = m.start - clause.start;
-        if (isMatchNegated(clause.text, localStart)) continue;
+        if (isMatchNegated(clause.text, localStart)) {
+          matchedInClause = true;
+          const span = getNegatedSpan(clause, m);
+          addItem({
+            category: 'constraints',
+            title: `Excluded project type: ${m.value}`,
+            status: 'excluded',
+            exactPhrase: span.exactPhrase,
+            start: span.start,
+            end: span.end,
+            reason: 'Explicitly excluded from project scope.',
+            isExclusion: true,
+          });
+          continue;
+        }
         matchedInClause = true;
         const clauseVagueWords = vagueWords.filter((v) => v.start >= clause.start && v.end <= clause.end);
         const note = isUncertain
@@ -539,7 +570,21 @@ export function analyzeRequest(rawText) {
       const deliverableMatches = findMatchesInClause(clause, DELIVERABLE_PATTERNS);
       for (const m of deliverableMatches) {
         const localStart = m.start - clause.start;
-        if (isMatchNegated(clause.text, localStart)) continue;
+        if (isMatchNegated(clause.text, localStart)) {
+          matchedInClause = true;
+          const span = getNegatedSpan(clause, m);
+          addItem({
+            category: 'constraints',
+            title: `Excluded deliverable: ${m.value}`,
+            status: 'excluded',
+            exactPhrase: span.exactPhrase,
+            start: span.start,
+            end: span.end,
+            reason: 'Explicitly excluded from deliverables.',
+            isExclusion: true,
+          });
+          continue;
+        }
         const sameSpan = rawItems.some((existing) => existing.start === m.start && existing.end === m.end);
         if (sameSpan) continue;
         matchedInClause = true;
